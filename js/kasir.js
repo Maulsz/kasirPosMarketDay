@@ -105,6 +105,40 @@ const KasirView = (() => {
     state.products.forEach((p) => state.productMap.set(p.id, p));
   }
 
+  function resetSearch() {
+    const searchInput = document.getElementById("kasir-search-input");
+    const searchClear = document.getElementById("kasir-search-clear");
+    clearTimeout(state.searchTimer);
+    if (searchInput) {
+      searchInput.value = "";
+      searchInput.focus();
+    }
+    if (searchClear) searchClear.classList.add("hidden");
+    state.searchQuery = "";
+    renderProductMenu();
+  }
+
+  // Escape teks lalu bungkus bagian yang cocok dengan query pencarian (case-insensitive).
+  function highlightMatch(text, query) {
+    const source = String(text == null ? "" : text);
+    const q = String(query || "").toLowerCase();
+    if (!q) return escapeHtml(source);
+    const lower = source.toLowerCase();
+    let html = "";
+    let pos = 0;
+    while (pos < source.length) {
+      const idx = lower.indexOf(q, pos);
+      if (idx === -1) {
+        html += escapeHtml(source.slice(pos));
+        break;
+      }
+      html += escapeHtml(source.slice(pos, idx));
+      html += `<mark class="match-hl">${escapeHtml(source.slice(idx, idx + q.length))}</mark>`;
+      pos = idx + q.length;
+    }
+    return html;
+  }
+
   function bindEvents() {
     document.querySelectorAll("[data-kasir-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -113,9 +147,12 @@ const KasirView = (() => {
     });
 
     const searchInput = document.getElementById("kasir-search-input");
+    const searchClear = document.getElementById("kasir-search-clear");
     if (searchInput) {
       searchInput.addEventListener("input", (e) => {
-        const val = e.target.value.trim().toLowerCase();
+        const raw = e.target.value;
+        const val = raw.trim().toLowerCase();
+        if (searchClear) searchClear.classList.toggle("hidden", raw.length === 0);
         clearTimeout(state.searchTimer);
         state.searchTimer = setTimeout(() => {
           state.searchQuery = val;
@@ -123,10 +160,21 @@ const KasirView = (() => {
         }, 120);
       });
     }
+    if (searchClear) {
+      searchClear.addEventListener("click", resetSearch);
+    }
 
     const productListEl = document.getElementById("kasir-product-list");
     if (productListEl) {
       productListEl.addEventListener("click", (e) => {
+        if (e.target.closest("[data-clear-search]")) {
+          resetSearch();
+          return;
+        }
+        if (e.target.closest("[data-go-manage]")) {
+          switchTab("kelola");
+          return;
+        }
         const btn = e.target.closest("[data-add-prod]");
         if (!btn) return;
         tapProduct(btn.dataset.addProd);
@@ -286,8 +334,20 @@ const KasirView = (() => {
     const visibleTenants = getOwnConfirmedTenants();
 
     if (visibleTenants.length === 0) {
-      container.innerHTML =
-        '<p class="empty-state">Belum ada tenant di area ini. Buka tab Kelola Tenant &amp; Produk untuk menambahkan.</p>';
+      container.innerHTML = `
+        <div class="product-empty">
+          <span class="product-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 9h16l-1.2-4.2A2 2 0 0 0 16.9 3H7.1a2 2 0 0 0-1.9 1.8L4 9Z"></path>
+              <path d="M5 9v11h14V9"></path>
+              <path d="M9 20v-6h6v6"></path>
+            </svg>
+          </span>
+          <p class="product-empty-title">Belum ada tenant</p>
+          <p class="product-empty-sub">Tambahkan tenant dan produk lewat tab Kelola tenant &amp; produk.</p>
+          <button type="button" class="btn btn-outline btn-sm" data-go-manage>Buka Kelola</button>
+        </div>
+      `;
       return;
     }
 
@@ -310,7 +370,10 @@ const KasirView = (() => {
 
       html += `
         <div class="tenant-group">
-          <h2 class="tenant-group-title">${escapeHtml(tenant.nama)}</h2>
+          <h2 class="tenant-group-title"><span class="tenant-group-name">${highlightMatch(
+            tenant.nama,
+            q
+          )}</span></h2>
           <div class="product-grid">
             ${activeProducts
               .map((prod) => {
@@ -318,10 +381,19 @@ const KasirView = (() => {
                 return `
                   <button type="button" class="product-btn ${qty > 0 ? "in-cart" : ""}" data-add-prod="${escapeHtml(
                   prod.id
-                )}">
+                )}" title="${escapeHtml(prod.nama)}">
                     <span class="product-qty-badge">${qty > 0 ? qty : ""}</span>
-                    <span class="product-name">${escapeHtml(prod.nama)}</span>
-                    <span class="product-price">${formatRupiah(prod.harga)}</span>
+                    <span class="product-name">${highlightMatch(prod.nama, q)}</span>
+                    <span class="product-foot">
+                      <span class="product-price">${formatRupiah(prod.harga)}</span>
+                      <span class="product-add-cue" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
+                          <path d="M12 5v14"></path>
+                          <path d="M5 12h14"></path>
+                        </svg>
+                        <span class="product-add-text">Tambah</span>
+                      </span>
+                    </span>
                   </button>
                 `;
               })
@@ -332,7 +404,38 @@ const KasirView = (() => {
     });
 
     if (matchCount === 0) {
-      container.innerHTML = '<p class="empty-state">Tidak ada produk yang cocok dengan pencarian.</p>';
+      if (state.searchQuery) {
+        container.innerHTML = `
+          <div class="product-empty">
+            <span class="product-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="m20 20-3.6-3.6"></path>
+              </svg>
+            </span>
+            <p class="product-empty-title">Produk tidak ditemukan</p>
+            <p class="product-empty-sub">Tidak ada produk atau tenant yang cocok dengan “${escapeHtml(
+              state.searchQuery
+            )}”.</p>
+            <button type="button" class="btn btn-outline btn-sm" data-clear-search>Hapus pencarian</button>
+          </div>
+        `;
+      } else {
+        container.innerHTML = `
+          <div class="product-empty">
+            <span class="product-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 9h16l-1.2-4.2A2 2 0 0 0 16.9 3H7.1a2 2 0 0 0-1.9 1.8L4 9Z"></path>
+                <path d="M5 9v11h14V9"></path>
+                <path d="M9 20v-6h6v6"></path>
+              </svg>
+            </span>
+            <p class="product-empty-title">Belum ada produk</p>
+            <p class="product-empty-sub">Tambahkan produk untuk tenant di area ini lewat tab Kelola.</p>
+            <button type="button" class="btn btn-outline btn-sm" data-go-manage>Buka Kelola</button>
+          </div>
+        `;
+      }
       return;
     }
 
@@ -457,7 +560,7 @@ const KasirView = (() => {
     }
 
     rowRef.qtyEl.textContent = String(nextQty);
-    rowRef.subtotalEl.textContent = formatRibuan((Number(prod.harga) || 0) * nextQty);
+    rowRef.subtotalEl.textContent = formatRupiah((Number(prod.harga) || 0) * nextQty);
     updateTenantBlockSubtotalDOM(tenantBlock);
   }
 
@@ -549,6 +652,15 @@ const KasirView = (() => {
     const mobileTotal = document.getElementById("mobile-cart-total");
     if (mobileCount) mobileCount.textContent = `${totalQty} item`;
     if (mobileTotal) mobileTotal.textContent = formatRupiah(total);
+
+    const cartCountEl = document.getElementById("cart-item-count");
+    if (cartCountEl) {
+      cartCountEl.textContent = `${totalQty} item`;
+      cartCountEl.classList.toggle("hidden", totalQty === 0);
+    }
+
+    const mobileJump = document.getElementById("mobile-jump-cart-btn");
+    if (mobileJump) mobileJump.disabled = totalQty === 0;
 
     if (total !== state.lastQuickTotal) {
       state.lastQuickTotal = total;
@@ -888,21 +1000,25 @@ const KasirView = (() => {
           statusHtml =
             '<span class="tx-send-state"><span class="mini-spin" aria-hidden="true"></span><span>Mengirim</span></span>';
         } else if (tx.sendStatus === "gagal") {
-          statusHtml = `<button type="button" class="btn-text-action text-danger" style="min-height:36px; padding:2px 6px;" data-retry-tx="${escapeHtml(
+          statusHtml = `<button type="button" class="recent-order-link text-danger" data-retry-tx="${escapeHtml(
             tx.no_pesanan
           )}">Kirim ulang</button>`;
         } else {
           statusHtml = `<span class="tx-send-state ok" title="Terkirim">${SVG_CHECK_SM}</span>`;
         }
 
-        const batalNote =
-          tx.status === "batal" ? ' <span class="text-muted">(batal)</span>' : "";
+        const batalBadge =
+          tx.status === "batal" ? '<span class="status-badge status-batal">Batal</span>' : "";
 
         return `
           <div class="recent-order-row">
             <div class="recent-order-main">
-              <strong>${escapeHtml(tx.no_pesanan)}</strong>${batalNote}
-              <button type="button" class="btn-text-action" style="min-height:36px; padding:2px 6px; font-size:13px;" data-view-summary="${escapeHtml(
+              <div class="recent-order-id">
+                <strong class="recent-order-no">${escapeHtml(tx.no_pesanan)}</strong>
+                <span class="recent-order-time">${escapeHtml(tx.waktu || "-")}</span>
+              </div>
+              ${batalBadge}
+              <button type="button" class="recent-order-link" data-view-summary="${escapeHtml(
                 tx.no_pesanan
               )}">Ringkasan</button>
             </div>
@@ -949,11 +1065,15 @@ const KasirView = (() => {
     });
 
     const bodyHtml = `
-      <div style="margin-bottom:12px;">
-        <div class="text-muted" style="font-size:14px;">Waktu: ${escapeHtml(tx.waktu)}</div>
+      <div class="receipt-meta">
+        <div class="receipt-line"><span>Waktu</span><span>${escapeHtml(tx.waktu)}</span></div>
+        <div class="receipt-line"><span>Kasir</span><span>${tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"}</span></div>
+        <div class="receipt-line"><span>Status</span><span class="status-badge ${
+          tx.status === "batal" ? "status-batal" : "status-aktif"
+        }">${tx.status === "batal" ? "Batal" : "Aktif"}</span></div>
       </div>
       ${groupedHtml || '<p class="empty-state">Tidak ada rincian item.</p>'}
-      <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:10px;">
+      <div class="receipt-total">
         <div class="receipt-line"><strong>Total</strong><strong>${formatRupiah(tx.total)}</strong></div>
         <div class="receipt-line"><span>Bayar</span><span>${formatRupiah(tx.bayar)}</span></div>
         <div class="receipt-line"><span>Kembalian</span><span>${formatRupiah(tx.kembalian)}</span></div>
@@ -981,16 +1101,22 @@ const KasirView = (() => {
     const ownTenants = state.tenants.filter(
       (t) => t.area === state.role
     );
+    const ownTenantIds = new Set(ownTenants.map((t) => t.id));
+    const ownProductCount = state.products.filter((p) => ownTenantIds.has(p.id_tenant)).length;
+    const areaLabel = state.role === "ikhwan" ? "Ikhwan" : "Akhwat";
 
     if (ownTenants.length === 0) {
       container.innerHTML = `
         <div class="panel manage-panel">
           <div class="manage-header-bar">
-            <h2 class="manage-header-title">Tenant dan produk</h2>
+            <div class="manage-header-copy">
+              <h2 class="manage-header-title">Tenant dan produk</h2>
+              <p class="manage-header-sub">Area ${areaLabel} · belum ada tenant</p>
+            </div>
             <button type="button" id="kasir-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah tenant</button>
           </div>
           <div class="empty-state-cta">
-            <p style="margin:0;">Belum ada tenant. Tambah tenant pertama untuk mulai.</p>
+            <p style="margin:0;">Tambahkan tenant pertama untuk mulai berjualan di area ini.</p>
             <button type="button" id="kasir-empty-add-tenant-btn" class="btn btn-primary">+ Tambah tenant</button>
           </div>
         </div>
@@ -1036,6 +1162,8 @@ const KasirView = (() => {
                 <span class="manage-tenant-name">${escapeHtml(tenant.nama)}${
           isSavingTenant ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
         }</span>
+                <span class="manage-area-tag area-${escapeHtml(tenant.area)}">${tenant.area === "ikhwan" ? "Ikhwan" : "Akhwat"}</span>
+                <span class="manage-tenant-meta">${tenantProducts.length} produk</span>
               </div>
               <div class="manage-row-actions">
                 <button type="button" class="btn-text-action" data-k-edit-tenant="${escapeHtml(tenant.id)}">Edit</button>
@@ -1043,7 +1171,7 @@ const KasirView = (() => {
               </div>
             </div>
             <div class="manage-prod-list">
-              ${prodRowsHtml}
+              ${prodRowsHtml || '<p class="manage-empty">Belum ada produk. Tambahkan produk pertama.</p>'}
               <div class="manage-add-prod-row">
                 <button type="button" class="btn-text-action text-aksen" data-k-add-prod="${escapeHtml(
                   tenant.id
@@ -1058,7 +1186,10 @@ const KasirView = (() => {
     container.innerHTML = `
       <div class="panel manage-panel">
         <div class="manage-header-bar">
-          <h2 class="manage-header-title">Tenant dan produk</h2>
+          <div class="manage-header-copy">
+            <h2 class="manage-header-title">Tenant dan produk</h2>
+            <p class="manage-header-sub">Area ${areaLabel} · ${ownTenants.length} tenant · ${ownProductCount} produk</p>
+          </div>
           <button type="button" id="kasir-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah tenant</button>
         </div>
         <div>${listHtml}</div>
@@ -1228,6 +1359,7 @@ const KasirView = (() => {
           <input type="number" id="k-prod-harga" class="form-control" min="0" step="500" value="${
             isEdit ? prod.harga : ""
           }" placeholder="Contoh: 5000" />
+          <p class="form-hint">Isi angka tanpa titik. Contoh: 5000.</p>
         </div>
       `,
       footerButtons: [

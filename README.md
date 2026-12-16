@@ -8,7 +8,7 @@ Aplikasi Point of Sale (POS) berbasis web statis (HTML, CSS, JavaScript murni) d
 
 1. **Pencatatan Pesanan & Pembayaran Cepat (Optimistic UI)**
    - Ketuk tombol produk untuk menambah ke nota tanpa menggambar ulang daftar produk (manipulasi DOM langsung + *event delegation*).
-   - Kolom **Uang diterima** dengan awalan `Rp`, pemformatan ribuan otomatis saat mengetik, tombol kosongkan `×`, serta 4 tombol nominal cepat dinamis (Uang pas + kelipatan 5.000/10.000/20.000/50.000/100.000 di atas total).
+   - Kolom **Uang diterima** dengan awalan `Rp`, pemformatan ribuan otomatis saat mengetik, tombol kosongkan `×`, serta tombol **Uang pas** + 4 nominal cepat dinamis (kelipatan 5.000/10.000/20.000/50.000/100.000 di atas total).
    - Peringatan non-blokir jika kembalian >= Rp 100.000 untuk mencegah salah ketik nol.
    - Setelah **Bayar**, nota langsung kosong untuk pelanggan berikutnya sementara transaksi dikirim lewat antrean berurutan di latar belakang.
 2. **Pemisahan Wilayah Kasir**
@@ -44,7 +44,8 @@ Aplikasi Point of Sale (POS) berbasis web statis (HTML, CSS, JavaScript murni) d
 ### Struktur Folder
 ```text
 /index.html        -> Halaman utama (Login, Skeleton, Kasir, Admin)
-/css/style.css     -> Gaya antarmuka sederhana (system-ui, satu aksen per peran)
+/favicon.svg       -> Ikon aplikasi (monogram "M" + titik kuning)
+/css/style.css     -> Gaya antarmuka bernuansa kertas struk (system-ui, satu aksen per peran)
 /js/config.js      -> Konstanta API_URL ke Web App Apps Script
 /js/api.js         -> Pembungkus fetch (POST text/plain, timeout 20 detik) & ping
 /js/app.js         -> Sesi, warna stasiun, modal, toast, tab indicator, MasterSync

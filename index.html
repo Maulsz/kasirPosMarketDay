@@ -1,9 +1,12 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-stasiun="admin">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Aplikasi kasir Market Day sekolah: catat pesanan, hitung kembalian, dan rekap uang tenant." />
+  <meta name="theme-color" content="#123b33" />
   <title>Kasir Market Day</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body data-stasiun="admin">
@@ -24,60 +27,94 @@
 
   <!-- 1. HALAMAN LOGIN -->
   <main id="view-login" class="login-page hidden">
-    <div class="panel login-box">
-      <h1 id="login-title" class="login-title">Market Day</h1>
-      <p class="login-sub">Masukkan password untuk masuk.</p>
-
-      <div id="login-config-warning" class="inline-notice hidden">
-        Konfigurasi belum selesai. Buka <code>js/config.js</code> dan isi <code>API_URL</code> dengan link Web App Apps Script.
+    <div class="login-stack">
+      <div class="login-brand">
+        <span class="brand-mark brand-mark-lg" aria-hidden="true">
+          <svg viewBox="0 0 64 64" focusable="false">
+            <path d="M17 46V21.5c0-1.1 1.3-1.7 2.1-.9L32 35.5 44.9 20.6c.8-.8 2.1-.2 2.1.9V46" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="50" cy="14" r="5.5" fill="#f1b526"/>
+          </svg>
+        </span>
+        <div class="login-brand-copy">
+          <span class="brand-kicker">Aplikasi kasir</span>
+          <h1 id="login-title" class="login-title">Market Day</h1>
+        </div>
       </div>
 
-      <form id="login-form" autocomplete="off">
-        <div class="form-group">
-          <label for="login-password" class="form-label">Password</label>
-          <div class="password-wrapper">
-            <input
-              type="password"
-              id="login-password"
-              class="form-control"
-              placeholder="Masukkan password"
-              required
-              autocomplete="current-password"
-            />
-            <button
-              type="button"
-              id="toggle-password-btn"
-              class="btn btn-outline btn-toggle-pass"
-              aria-label="Lihat atau sembunyikan password"
-            >
-              Lihat
-            </button>
-          </div>
-          <div id="login-error" class="field-error hidden" role="alert"></div>
+      <div class="panel login-box">
+        <p class="login-sub">Masuk dengan password dari panitia. Kasir Ikhwan, Kasir Akhwat, dan Admin memakai password masing-masing.</p>
+
+        <div id="login-config-warning" class="inline-notice hidden">
+          Konfigurasi belum selesai. Buka <code>js/config.js</code> dan isi <code>API_URL</code> dengan link Web App Apps Script.
         </div>
 
-        <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block btn-lg">
-          <span class="btn-text">Masuk</span>
-          <span class="spinner hidden" aria-hidden="true"></span>
-        </button>
-      </form>
+        <form id="login-form" autocomplete="off">
+          <div class="form-group">
+            <label for="login-password" class="form-label">Password</label>
+            <div class="password-wrapper">
+              <input
+                type="password"
+                id="login-password"
+                class="form-control"
+                placeholder="Masukkan password"
+                required
+                autocomplete="current-password"
+              />
+              <button
+                type="button"
+                id="toggle-password-btn"
+                class="pass-toggle"
+                aria-label="Tampilkan password"
+                aria-pressed="false"
+                title="Tampilkan password"
+              >
+                <svg class="pass-icon pass-icon-show" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                <svg class="pass-icon pass-icon-hide hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"></path>
+                  <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"></path>
+                  <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"></path>
+                  <path d="m2 2 20 20"></path>
+                </svg>
+              </button>
+            </div>
+            <div id="login-error" class="field-error hidden" role="alert"></div>
+          </div>
 
-      <div class="login-footer">
-        <span id="ping-status" class="ping-indicator">Menyiapkan koneksi server...</span>
+          <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block btn-lg">
+            <span class="btn-text">Masuk</span>
+            <span class="spinner hidden" aria-hidden="true"></span>
+          </button>
+        </form>
+
+        <div class="login-footer">
+          <span id="ping-status" class="ping-indicator is-pending">Menyiapkan koneksi server...</span>
+        </div>
       </div>
+
+      <p class="login-footnote">Satu aplikasi untuk dua pos kasir dan rekap panitia.</p>
     </div>
+    <footer class="site-footer">&copy; Osis Smkit Ibnul Qayyim Makassar Periode 2026/2027</footer>
   </main>
 
   <!-- 2. TAMPILAN SKELETON (saat memulihkan sesi kasir) -->
   <section id="view-skeleton" class="app-shell hidden" aria-label="Menyiapkan data kasir">
     <header class="topbar">
       <div class="topbar-inner">
-        <div class="skeleton skeleton-title"></div>
+        <div class="topbar-brand">
+          <span class="skeleton skeleton-mark"></span>
+          <div class="topbar-title-group">
+            <div class="skeleton skeleton-title"></div>
+            <div class="skeleton skeleton-line w-40"></div>
+          </div>
+        </div>
         <div class="skeleton skeleton-pill"></div>
       </div>
     </header>
     <div class="container skeleton-grid">
-      <div class="panel" style="padding:16px;">
+      <div class="panel skeleton-panel">
         <div class="skeleton skeleton-line w-40"></div>
         <div class="skeleton-products">
           <div class="skeleton skeleton-box"></div>
@@ -86,33 +123,61 @@
           <div class="skeleton skeleton-box"></div>
         </div>
       </div>
-      <div class="panel" style="padding:16px;">
+      <div class="panel skeleton-panel">
         <div class="skeleton skeleton-line w-60"></div>
         <div class="skeleton skeleton-line w-100"></div>
         <div class="skeleton skeleton-line w-80"></div>
       </div>
     </div>
+    <footer class="site-footer">&copy; Osis Smkit Ibnul Qayyim Makassar Periode 2026/2027</footer>
   </section>
 
   <!-- 3. HALAMAN KASIR -->
   <section id="view-kasir" class="app-shell hidden">
     <header class="topbar">
       <div class="topbar-inner">
-        <div class="topbar-title-group">
-          <h1 id="kasir-role-title" class="page-title">Kasir Ikhwan</h1>
-          <span id="kasir-event-title" class="event-tag">Market Day</span>
+        <div class="topbar-brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" focusable="false">
+              <path d="M17 46V21.5c0-1.1 1.3-1.7 2.1-.9L32 35.5 44.9 20.6c.8-.8 2.1-.2 2.1.9V46" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="50" cy="14" r="5.5" fill="#f1b526"/>
+            </svg>
+          </span>
+          <div class="topbar-title-group">
+            <h1 id="kasir-role-title" class="page-title">Kasir Ikhwan</h1>
+            <span id="kasir-event-title" class="event-tag">Market Day</span>
+          </div>
         </div>
-        <div class="topbar-stats">
-          <span class="stat-item">Pesanan: <strong id="kasir-total-orders">0</strong></span>
-          <span class="stat-item">Uang di kasir: <strong id="kasir-total-cash">Rp 0</strong></span>
-          <button type="button" id="kasir-logout-btn" class="btn btn-outline btn-sm">Keluar</button>
+        <div class="topbar-right">
+          <div class="topbar-stats">
+            <div class="stat-chip">
+              <span class="stat-label">Pesanan</span>
+              <strong id="kasir-total-orders">0</strong>
+            </div>
+            <div class="stat-chip">
+              <span class="stat-label">Uang di kasir</span>
+              <strong id="kasir-total-cash">Rp 0</strong>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <button type="button" id="kasir-logout-btn" class="btn btn-outline btn-sm btn-icon-mobile" aria-label="Keluar" title="Keluar">
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <path d="m16 17 5-5-5-5"></path>
+                <path d="M21 12H9"></path>
+              </svg>
+              <span class="btn-label">Keluar</span>
+            </button>
+          </div>
         </div>
       </div>
-      <nav class="tab-bar" id="kasir-tab-bar" aria-label="Menu kasir">
-        <button type="button" class="tab-btn active" data-kasir-tab="transaksi">Transaksi</button>
-        <button type="button" class="tab-btn" data-kasir-tab="kelola">Kelola Tenant &amp; Produk</button>
-        <span class="tab-indicator" aria-hidden="true"></span>
-      </nav>
+      <div class="tab-strip">
+        <nav class="tab-bar" id="kasir-tab-bar" aria-label="Menu kasir">
+          <button type="button" class="tab-btn active" data-kasir-tab="transaksi">Transaksi</button>
+          <button type="button" class="tab-btn" data-kasir-tab="kelola">Kelola tenant &amp; produk</button>
+          <span class="tab-indicator" aria-hidden="true"></span>
+        </nav>
+      </div>
     </header>
 
     <div id="kasir-tab-transaksi" class="container">
@@ -120,13 +185,20 @@
         <!-- Kolom Kiri: Cari & Daftar Produk per Tenant -->
         <div class="kasir-menu-col">
           <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="m20 20-3.6-3.6"></path>
+              </svg>
+            </span>
             <input
               type="search"
               id="kasir-search-input"
-              class="form-control"
-              placeholder="Cari produk"
-              aria-label="Cari produk"
+              class="form-control search-input"
+              placeholder="Cari produk atau tenant"
+              aria-label="Cari produk atau tenant"
             />
+            <button type="button" id="kasir-search-clear" class="search-clear hidden" aria-label="Kosongkan pencarian">&times;</button>
           </div>
           <div id="kasir-product-list" class="tenant-groups"></div>
         </div>
@@ -138,6 +210,7 @@
               <div class="nota-title-wrap">
                 <span class="nota-label">Nota</span>
                 <strong id="kasir-next-order" class="nota-number">IKH-001</strong>
+                <span id="cart-item-count" class="nota-count hidden">0 item</span>
               </div>
               <button type="button" id="cart-clear-btn" class="btn-text-action text-danger">
                 Kosongkan
@@ -212,8 +285,12 @@
           <span id="mobile-cart-count">0 item</span>
           <strong id="mobile-cart-total">Rp 0</strong>
         </div>
-        <button type="button" id="mobile-jump-cart-btn" class="btn btn-bayar btn-mobile-nota">
-          Bayar
+        <button type="button" id="mobile-jump-cart-btn" class="btn btn-bayar btn-mobile-nota" disabled>
+          <span>Bayar</span>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14"></path>
+            <path d="m19 12-7 7-7-7"></path>
+          </svg>
         </button>
       </div>
     </div>
@@ -221,36 +298,68 @@
     <div id="kasir-tab-kelola" class="container hidden">
       <div id="kasir-manage-container"></div>
     </div>
+    <footer class="site-footer">&copy; Osis Smkit Ibnul Qayyim Makassar Periode 2026/2027</footer>
   </section>
 
   <!-- 4. HALAMAN ADMIN -->
   <section id="view-admin" class="app-shell hidden">
     <header class="topbar">
       <div class="topbar-inner">
-        <div class="topbar-title-group">
-          <h1 class="page-title">Admin</h1>
-          <span id="admin-event-title" class="event-tag">Market Day</span>
+        <div class="topbar-brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" focusable="false">
+              <path d="M17 46V21.5c0-1.1 1.3-1.7 2.1-.9L32 35.5 44.9 20.6c.8-.8 2.1-.2 2.1.9V46" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="50" cy="14" r="5.5" fill="#f1b526"/>
+            </svg>
+          </span>
+          <div class="topbar-title-group">
+            <h1 class="page-title">Admin</h1>
+            <span id="admin-event-title" class="event-tag">Market Day</span>
+          </div>
         </div>
-        <div class="topbar-stats">
-          <span id="admin-last-refresh" class="stat-item">Siap</span>
-          <button type="button" id="admin-refresh-btn" class="btn btn-outline btn-sm">
-            <span class="btn-text">Refresh</span>
-            <span class="spinner hidden" aria-hidden="true"></span>
-          </button>
-          <button type="button" id="admin-logout-btn" class="btn btn-outline btn-sm">Keluar</button>
+        <div class="topbar-right">
+          <div class="topbar-stats">
+            <div class="stat-chip stat-chip-muted">
+              <span class="stat-label">Rekap</span>
+              <strong id="admin-last-refresh">Siap</strong>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <button type="button" id="admin-refresh-btn" class="btn btn-outline btn-sm btn-icon-mobile" aria-label="Muat ulang rekap" title="Muat ulang rekap">
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path>
+                <path d="M21 3v5h-5"></path>
+                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path>
+                <path d="M8 16H3v5"></path>
+              </svg>
+              <span class="btn-text">Refresh</span>
+              <span class="spinner hidden" aria-hidden="true"></span>
+            </button>
+            <button type="button" id="admin-logout-btn" class="btn btn-outline btn-sm btn-icon-mobile" aria-label="Keluar" title="Keluar">
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <path d="m16 17 5-5-5-5"></path>
+                <path d="M21 12H9"></path>
+              </svg>
+              <span class="btn-label">Keluar</span>
+            </button>
+          </div>
         </div>
       </div>
-      <nav class="tab-bar" id="admin-tab-bar" aria-label="Menu admin">
-        <button type="button" class="tab-btn active" data-admin-tab="rekap">Rekap</button>
-        <button type="button" class="tab-btn" data-admin-tab="transaksi">Transaksi</button>
-        <button type="button" class="tab-btn" data-admin-tab="master">Tenant &amp; Produk</button>
-        <span class="tab-indicator" aria-hidden="true"></span>
-      </nav>
+      <div class="tab-strip">
+        <nav class="tab-bar" id="admin-tab-bar" aria-label="Menu admin">
+          <button type="button" class="tab-btn active" data-admin-tab="rekap">Rekap</button>
+          <button type="button" class="tab-btn" data-admin-tab="transaksi">Transaksi</button>
+          <button type="button" class="tab-btn" data-admin-tab="master">Tenant &amp; produk</button>
+          <span class="tab-indicator" aria-hidden="true"></span>
+        </nav>
+      </div>
     </header>
 
     <div id="admin-tab-rekap" class="container"></div>
     <div id="admin-tab-transaksi" class="container hidden"></div>
     <div id="admin-tab-master" class="container hidden"></div>
+    <footer class="site-footer">&copy; Osis Smkit Ibnul Qayyim Makassar Periode 2026/2027</footer>
   </section>
 
   <script src="js/config.js"></script>

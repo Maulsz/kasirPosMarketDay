@@ -44,6 +44,17 @@ const TOAST_DEFAULT_DURATION = {
   error: 5000
 };
 
+const TOAST_ICONS = {
+  success:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 6-11 11-5-5"/></svg>',
+  error:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>',
+  warning:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.8 20h18.4L12 3Z"/><path d="M12 9v5"/><path d="M12 17h.01"/></svg>',
+  info:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>'
+};
+
 function showToast(message, type = "info", optionsOrDuration = {}) {
   const container = document.getElementById("toast-container");
   if (!container) return null;
@@ -80,6 +91,12 @@ function showToast(message, type = "info", optionsOrDuration = {}) {
   toast.className = `toast toast-${type}`;
   toast.dataset.dedupeKey = dedupeKey;
   toast.setAttribute("role", type === "error" ? "alert" : "status");
+
+  const iconEl = document.createElement("span");
+  iconEl.className = `toast-icon toast-icon-${type}`;
+  iconEl.setAttribute("aria-hidden", "true");
+  iconEl.innerHTML = TOAST_ICONS[type] || TOAST_ICONS.info;
+  toast.appendChild(iconEl);
 
   const msgEl = document.createElement("span");
   msgEl.className = "toast-msg";
@@ -209,6 +226,80 @@ function getModalFocusableElements(modalCard) {
   );
 }
 
+// Kunci scroll halaman tanpa menghilangkan scrollbar.
+// Scrollbar tetap terlihat (tidak memakai overflow: hidden), tetapi roda mouse,
+// sentuhan, keyboard, dan posisi scroll dijaga agar halaman di belakang modal diam.
+let scrollLockActive = false;
+let scrollLockY = 0;
+
+function getScrollableModalBody(target) {
+  if (!target || typeof target.closest !== "function") return null;
+  const modalBody = target.closest(".modal-body");
+  if (!modalBody) return null;
+  return modalBody.scrollHeight > modalBody.clientHeight + 1 ? modalBody : null;
+}
+
+function enforceScrollLock() {
+  if (!scrollLockActive) return;
+  const y = window.scrollY || window.pageYOffset || 0;
+  if (Math.abs(y - scrollLockY) > 0.5) {
+    window.scrollTo(0, scrollLockY);
+  }
+}
+
+function handleLockedWheel(e) {
+  if (!scrollLockActive || e.ctrlKey) return;
+  if (getScrollableModalBody(e.target)) return;
+  e.preventDefault();
+}
+
+function handleLockedTouchMove(e) {
+  if (!scrollLockActive) return;
+  if (getScrollableModalBody(e.target)) return;
+  e.preventDefault();
+}
+
+function handleLockedScrollKey(e) {
+  if (!scrollLockActive) return;
+  const target = e.target;
+  if (target && typeof target.closest === "function" && target.closest(".modal-card")) return;
+  const tag = target && target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  const scrollKeys = [
+    " ",
+    "Spacebar",
+    "PageUp",
+    "PageDown",
+    "Home",
+    "End",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight"
+  ];
+  if (scrollKeys.includes(e.key)) {
+    e.preventDefault();
+  }
+}
+
+function lockPageScroll() {
+  if (!scrollLockActive) {
+    scrollLockY = window.scrollY || window.pageYOffset || 0;
+    scrollLockActive = true;
+    document.documentElement.classList.add("scroll-locked");
+  }
+}
+
+function unlockPageScroll() {
+  if (!scrollLockActive) return;
+  scrollLockActive = false;
+  document.documentElement.classList.remove("scroll-locked");
+  const currentY = window.scrollY || window.pageYOffset || 0;
+  if (Math.abs(currentY - scrollLockY) > 0.5) {
+    window.scrollTo(0, scrollLockY);
+  }
+}
+
 function openModal({ title, bodyHtml, footerButtons = [] }) {
   const backdrop = document.getElementById("modal-backdrop");
   const titleEl = document.getElementById("modal-title");
@@ -254,7 +345,7 @@ function openModal({ title, bodyHtml, footerButtons = [] }) {
     });
   });
 
-  document.body.style.overflow = "hidden";
+  lockPageScroll();
   backdrop.setAttribute("aria-hidden", "false");
 
   requestAnimationFrame(() => {
@@ -281,7 +372,7 @@ function closeModal(force = false) {
   modalBusy = false;
   backdrop.classList.remove("open");
   backdrop.setAttribute("aria-hidden", "true");
-  document.body.style.overflow = "";
+  unlockPageScroll();
 
   const restoreFocus = () => {
     if (modalTriggerEl && typeof modalTriggerEl.focus === "function") {
@@ -316,6 +407,7 @@ function closeModal(force = false) {
 
 function setStationTheme(role) {
   const stasiun = role === "ikhwan" || role === "akhwat" ? role : "admin";
+  document.documentElement.setAttribute("data-stasiun", stasiun);
   document.body.setAttribute("data-stasiun", stasiun);
 }
 
@@ -482,11 +574,11 @@ function openDeleteTenantChoiceModal({ tenant, productCount, onChooseMode }) {
     title: `Hapus ${tenant.nama}?`,
     bodyHtml: `
       <p>Ada <strong>${productCount} produk</strong> di dalam tenant ini yang terdampak.</p>
-      <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
-        <button type="button" id="del-mode-all-btn" class="btn btn-danger btn-block" style="justify-content:flex-start; text-align:left;">
+      <div class="modal-choice-list">
+        <button type="button" id="del-mode-all-btn" class="btn btn-danger btn-block btn-choice">
           Hapus tenant beserta semua produknya (${productCount} produk)
         </button>
-        <button type="button" id="del-mode-prods-btn" class="btn btn-outline btn-block" style="justify-content:flex-start; text-align:left; color:var(--danger); border-color:#fecaca;" ${
+        <button type="button" id="del-mode-prods-btn" class="btn btn-outline btn-block btn-choice btn-choice-danger" ${
           productCount === 0 ? "disabled" : ""
         }>
           Hapus semua produknya saja (tenant tetap ada)
@@ -518,16 +610,23 @@ function openDeleteTenantChoiceModal({ tenant, productCount, onChooseMode }) {
 
 async function triggerBackgroundPing() {
   const pingEl = document.getElementById("ping-status");
+  const setPing = (text, state) => {
+    if (!pingEl) return;
+    pingEl.textContent = text;
+    pingEl.classList.remove("is-pending", "is-ok", "is-warn", "is-error");
+    if (state) pingEl.classList.add(`is-${state}`);
+  };
+
   if (!isApiConfigured()) {
-    if (pingEl) pingEl.textContent = "Menunggu konfigurasi API_URL di js/config.js";
+    setPing("Menunggu konfigurasi API_URL di js/config.js", "warn");
     return;
   }
-  if (pingEl) pingEl.textContent = "Menghubungkan ke server...";
+  setPing("Menghubungkan ke server...", "pending");
   const res = await pingServer();
-  if (pingEl) {
-    pingEl.textContent = res && res.ok
-      ? "Server siap"
-      : "Server belum merespons, tetap dapat mencoba masuk";
+  if (res && res.ok) {
+    setPing("Server siap", "ok");
+  } else {
+    setPing("Server belum merespons, tetap dapat mencoba masuk", "warn");
   }
 }
 
@@ -623,11 +722,23 @@ document.addEventListener("DOMContentLoaded", () => {
   const toggleBtn = document.getElementById("toggle-password-btn");
   const passInput = document.getElementById("login-password");
   if (toggleBtn && passInput) {
+    const syncPasswordToggle = () => {
+      const isVisible = passInput.type === "text";
+      const iconShow = toggleBtn.querySelector(".pass-icon-show");
+      const iconHide = toggleBtn.querySelector(".pass-icon-hide");
+      if (iconShow) iconShow.classList.toggle("hidden", isVisible);
+      if (iconHide) iconHide.classList.toggle("hidden", !isVisible);
+      const label = isVisible ? "Sembunyikan password" : "Tampilkan password";
+      toggleBtn.setAttribute("aria-label", label);
+      toggleBtn.setAttribute("title", label);
+      toggleBtn.setAttribute("aria-pressed", isVisible ? "true" : "false");
+    };
     toggleBtn.addEventListener("click", () => {
-      const isHidden = passInput.type === "password";
-      passInput.type = isHidden ? "text" : "password";
-      toggleBtn.textContent = isHidden ? "Sembunyi" : "Lihat";
+      passInput.type = passInput.type === "password" ? "text" : "password";
+      syncPasswordToggle();
+      passInput.focus();
     });
+    syncPasswordToggle();
   }
 
   const loginForm = document.getElementById("login-form");
@@ -684,6 +795,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if (e.target === modalBackdrop) closeModal();
     });
   }
+
+  // Penjaga scroll saat modal terbuka (scrollbar tetap tampil)
+  window.addEventListener("wheel", handleLockedWheel, { passive: false });
+  window.addEventListener("touchmove", handleLockedTouchMove, { passive: false });
+  window.addEventListener("keydown", handleLockedScrollKey);
+  window.addEventListener("scroll", enforceScrollLock, { passive: true });
 
   document.addEventListener("keydown", (e) => {
     if (!modalBackdrop || !modalBackdrop.classList.contains("open")) return;

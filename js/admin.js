@@ -177,48 +177,46 @@ const AdminView = (() => {
 
     const totalTenantFiltered = filteredTenants.reduce((s, t) => s + (t.totalUang || 0), 0);
     const totalItemFiltered = filteredTenants.reduce((s, t) => s + (t.jumlahItem || 0), 0);
+    const filterLabel =
+      state.rekapFilterArea === "semua"
+        ? "semua area"
+        : state.rekapFilterArea === "ikhwan"
+        ? "area Ikhwan"
+        : "area Akhwat";
 
     container.innerHTML = `
       <div class="admin-section">
         <div class="section-head">
-          <h2 class="section-title">Uang per kasir</h2>
-          <span class="text-muted" style="font-size:13px;">Hanya menghitung pesanan aktif</span>
+          <div class="section-head-copy">
+            <h2 class="section-title">Ringkasan uang</h2>
+            <p class="section-sub">Hanya pesanan aktif yang dihitung.</p>
+          </div>
         </div>
-        <div class="table-surface">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Pos kasir</th>
-                <th class="text-right">Pesanan</th>
-                <th class="text-right">Uang masuk</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Kasir Ikhwan</td>
-                <td class="text-right">${r.pesananIkhwan || 0}</td>
-                <td class="text-right"><strong>${formatRupiah(r.uangKasirIkhwan)}</strong></td>
-              </tr>
-              <tr>
-                <td>Kasir Akhwat</td>
-                <td class="text-right">${r.pesananAkhwat || 0}</td>
-                <td class="text-right"><strong>${formatRupiah(r.uangKasirAkhwat)}</strong></td>
-              </tr>
-            </tbody>
-            <tfoot>
-              <tr>
-                <td>Total</td>
-                <td class="text-right">${r.totalPesanan || 0}</td>
-                <td class="text-right">${formatRupiah(r.totalUangMasuk)}</td>
-              </tr>
-            </tfoot>
-          </table>
+        <div class="summary-grid">
+          <article class="summary-card ikhwan">
+            <span class="summary-label">Kasir Ikhwan</span>
+            <strong class="summary-value">${formatRupiah(r.uangKasirIkhwan)}</strong>
+            <span class="summary-meta">${r.pesananIkhwan || 0} pesanan</span>
+          </article>
+          <article class="summary-card akhwat">
+            <span class="summary-label">Kasir Akhwat</span>
+            <strong class="summary-value">${formatRupiah(r.uangKasirAkhwat)}</strong>
+            <span class="summary-meta">${r.pesananAkhwat || 0} pesanan</span>
+          </article>
+          <article class="summary-card total">
+            <span class="summary-label">Total masuk</span>
+            <strong class="summary-value">${formatRupiah(r.totalUangMasuk)}</strong>
+            <span class="summary-meta">${r.totalPesanan || 0} pesanan aktif</span>
+          </article>
         </div>
       </div>
 
       <div class="admin-section">
         <div class="section-head">
-          <h2 class="section-title">Pembagian uang per tenant</h2>
+          <div class="section-head-copy">
+            <h2 class="section-title">Pembagian uang per tenant</h2>
+            <p class="section-sub">${filteredTenants.length} tenant · ${totalItemFiltered} item terjual</p>
+          </div>
           <div class="filter-group">
             <button type="button" class="btn btn-sm ${
               state.rekapFilterArea === "semua" ? "btn-primary" : "btn-outline"
@@ -229,12 +227,12 @@ const AdminView = (() => {
             <button type="button" class="btn btn-sm ${
               state.rekapFilterArea === "akhwat" ? "btn-primary" : "btn-outline"
             }" data-rekap-filter="akhwat">Akhwat</button>
-            <button type="button" id="copy-rekap-btn" class="btn btn-sm btn-bayar" style="min-height:40px;">Salin rekap</button>
+            <button type="button" id="copy-rekap-btn" class="btn btn-sm btn-bayar" style="min-height:38px;">Salin rekap</button>
           </div>
         </div>
 
         <div class="table-surface">
-          <table class="data-table">
+          <table class="data-table responsive-table">
             <thead>
               <tr>
                 <th>Tenant</th>
@@ -253,15 +251,19 @@ const AdminView = (() => {
                         const isDeleted = Boolean(t.dihapus);
                         return `
                           <tr class="${isDeleted ? "row-muted" : ""}">
-                            <td>
+                            <td data-label="Tenant">
                               <strong>${escapeHtml(t.nama)}</strong>${
                           isDeleted ? ' <span class="text-muted">(dihapus)</span>' : ""
                         }
                             </td>
-                            <td>${t.area === "ikhwan" ? "Ikhwan" : t.area === "akhwat" ? "Akhwat" : "-"}</td>
-                            <td class="text-right">${t.jumlahPesanan}</td>
-                            <td class="text-right">${t.jumlahItem}</td>
-                            <td class="text-right"><strong>${formatRupiah(t.totalUang)}</strong></td>
+                            <td data-label="Area" class="area-cell">${
+                              t.area === "ikhwan" ? "Ikhwan" : t.area === "akhwat" ? "Akhwat" : "-"
+                            }</td>
+                            <td data-label="Pesanan" class="text-right">${t.jumlahPesanan}</td>
+                            <td data-label="Item terjual" class="text-right">${t.jumlahItem}</td>
+                            <td data-label="Uang tenant" class="text-right"><strong>${formatRupiah(
+                              t.totalUang
+                            )}</strong></td>
                           </tr>
                         `;
                       })
@@ -270,9 +272,9 @@ const AdminView = (() => {
             </tbody>
             <tfoot>
               <tr>
-                <td colspan="3">Total (${escapeHtml(state.rekapFilterArea)})</td>
-                <td class="text-right">${totalItemFiltered}</td>
-                <td class="text-right">${formatRupiah(totalTenantFiltered)}</td>
+                <td colspan="3">Total ${escapeHtml(filterLabel)}</td>
+                <td data-label="Item terjual" class="text-right">${totalItemFiltered}</td>
+                <td data-label="Uang tenant" class="text-right">${formatRupiah(totalTenantFiltered)}</td>
               </tr>
             </tfoot>
           </table>
@@ -361,16 +363,25 @@ const AdminView = (() => {
     container.innerHTML = `
       <div class="admin-section">
         <div class="section-head">
-          <h2 class="section-title">Semua transaksi (${filtered.length})</h2>
-          <div style="min-width:240px; flex:1; max-width:340px;">
+          <div class="section-head-copy">
+            <h2 class="section-title">Semua transaksi</h2>
+            <p class="section-sub">${filtered.length} dari ${state.transactions.length} transaksi</p>
+          </div>
+          <div class="admin-search">
+            <span class="search-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="m20 20-3.6-3.6"></path>
+              </svg>
+            </span>
             <input type="search" id="admin-tx-search" class="form-control" value="${escapeHtml(
               state.txSearchQuery
-            )}" placeholder="Cari nomor pesanan (IKH-001)" />
+            )}" placeholder="Cari nomor pesanan (IKH-001)" aria-label="Cari nomor pesanan" />
           </div>
         </div>
 
         <div class="table-surface">
-          <table class="data-table">
+          <table class="data-table responsive-table">
             <thead>
               <tr>
                 <th>No. pesanan</th>
@@ -389,12 +400,20 @@ const AdminView = (() => {
                       .map(
                         (tx) => `
                       <tr class="${tx.status === "batal" ? "row-muted" : ""}">
-                        <td><strong>${escapeHtml(tx.no_pesanan)}</strong></td>
-                        <td>${escapeHtml(tx.waktu)}</td>
-                        <td>${tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"}</td>
-                        <td class="text-right"><strong>${formatRupiah(tx.total)}</strong></td>
-                        <td>${tx.status === "batal" ? '<span class="text-danger">Batal</span>' : "Aktif"}</td>
-                        <td class="text-right">
+                        <td data-label="No. pesanan"><strong>${escapeHtml(tx.no_pesanan)}</strong></td>
+                        <td data-label="Waktu">${escapeHtml(tx.waktu)}</td>
+                        <td data-label="Kasir" class="area-cell">${
+                          tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"
+                        }</td>
+                        <td data-label="Total" class="text-right"><strong>${formatRupiah(
+                          tx.total
+                        )}</strong></td>
+                        <td data-label="Status">${
+                          tx.status === "batal"
+                            ? '<span class="status-badge status-batal">Batal</span>'
+                            : '<span class="status-badge status-aktif">Aktif</span>'
+                        }</td>
+                        <td data-label="Aksi" class="text-right">
                           <div class="manage-row-actions" style="justify-content:flex-end;">
                             <button type="button" class="btn-text-action" data-admin-tx-detail="${escapeHtml(
                               tx.no_pesanan
@@ -420,7 +439,7 @@ const AdminView = (() => {
 
       <div class="panel danger-zone">
         <h3>Zona bahaya</h3>
-        <p>Reset data menghapus seluruh baris Transaksi dan Detail di Google Sheets setelah uji coba sebelum hari-H. Data Tenant dan Produk tetap aman.</p>
+        <p>Reset data menghapus seluruh baris Transaksi dan Detail di Google Sheets setelah uji coba sebelum hari-H. Data Tenant dan Produk tetap aman. Tindakan ini tidak dapat dibatalkan.</p>
         <button type="button" id="admin-reset-data-btn" class="btn btn-danger">Reset semua data transaksi</button>
       </div>
     `;
@@ -466,12 +485,12 @@ const AdminView = (() => {
       .map(
         (it) => `
         <tr>
-          <td>${escapeHtml(it.nama_produk)}<div class="text-muted" style="font-size:13px;">${escapeHtml(
+          <td data-label="Item">${escapeHtml(it.nama_produk)}<div class="text-muted" style="font-size:13px;">${escapeHtml(
           it.nama_tenant || tenantMap[it.id_tenant] || it.id_tenant
         )}</div></td>
-          <td class="text-right">${formatRupiah(it.harga)}</td>
-          <td class="text-right">${it.qty}</td>
-          <td class="text-right"><strong>${formatRupiah(it.subtotal)}</strong></td>
+          <td data-label="Harga" class="text-right">${formatRupiah(it.harga)}</td>
+          <td data-label="Qty" class="text-right">${it.qty}</td>
+          <td data-label="Subtotal" class="text-right"><strong>${formatRupiah(it.subtotal)}</strong></td>
         </tr>
       `
       )
@@ -480,14 +499,17 @@ const AdminView = (() => {
     openModal({
       title: `Rincian ${tx.no_pesanan}`,
       bodyHtml: `
-        <div style="margin-bottom:12px;">
-          <div><strong>Kasir:</strong> ${tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"} (${escapeHtml(
-        tx.status
-      )})</div>
-          <div class="text-muted" style="font-size:14px;">Waktu: ${escapeHtml(tx.waktu)}</div>
+        <div class="receipt-meta">
+          <div class="receipt-line"><span>Kasir</span><span>${
+            tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"
+          }</span></div>
+          <div class="receipt-line"><span>Waktu</span><span>${escapeHtml(tx.waktu)}</span></div>
+          <div class="receipt-line"><span>Status</span><span class="status-badge ${
+            tx.status === "batal" ? "status-batal" : "status-aktif"
+          }">${tx.status === "batal" ? "Batal" : "Aktif"}</span></div>
         </div>
         <div class="table-surface">
-          <table class="data-table">
+          <table class="data-table responsive-table">
             <thead>
               <tr>
                 <th>Item</th>
@@ -499,7 +521,7 @@ const AdminView = (() => {
             <tbody>${itemsHtml}</tbody>
           </table>
         </div>
-        <div style="margin-top:12px; border-top:1px solid var(--border); padding-top:8px;">
+        <div class="receipt-total">
           <div class="receipt-line"><strong>Total</strong><strong>${formatRupiah(tx.total)}</strong></div>
           <div class="receipt-line"><span>Bayar</span><span>${formatRupiah(tx.bayar)}</span></div>
           <div class="receipt-line"><span>Kembalian</span><span>${formatRupiah(tx.kembalian)}</span></div>
@@ -552,7 +574,10 @@ const AdminView = (() => {
 
     const headerHtml = `
       <div class="manage-header-bar">
-        <h2 class="manage-header-title">Tenant dan produk</h2>
+        <div class="manage-header-copy">
+          <h2 class="manage-header-title">Tenant dan produk</h2>
+          <p class="manage-header-sub">${state.tenants.length} tenant · ${state.products.length} produk</p>
+        </div>
         <button type="button" id="admin-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah tenant</button>
       </div>
     `;
@@ -562,7 +587,7 @@ const AdminView = (() => {
         <div class="panel manage-panel">
           ${headerHtml}
           <div class="empty-state-cta">
-            <p style="margin:0;">Belum ada tenant. Tambah tenant pertama untuk mulai.</p>
+            <p style="margin:0;">Tambahkan tenant pertama untuk mulai mengelola produk.</p>
             <button type="button" id="admin-empty-add-tenant-btn" class="btn btn-primary">+ Tambah tenant</button>
           </div>
         </div>
@@ -606,7 +631,8 @@ const AdminView = (() => {
                 <span class="manage-tenant-name">${escapeHtml(tenant.nama)}${
           isSavingT ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
         }</span>
-                <span class="manage-area-tag">${areaText}</span>
+                <span class="manage-area-tag area-${escapeHtml(tenant.area)}">${areaText}</span>
+                <span class="manage-tenant-meta">${tenantProducts.length} produk</span>
               </div>
               <div class="manage-row-actions">
                 <button type="button" class="btn-text-action" data-a-edit-tenant="${escapeHtml(tenant.id)}">Edit</button>
@@ -614,7 +640,7 @@ const AdminView = (() => {
               </div>
             </div>
             <div class="manage-prod-list">
-              ${prodRowsHtml}
+              ${prodRowsHtml || '<p class="manage-empty">Belum ada produk. Tambahkan produk pertama.</p>'}
               <div class="manage-add-prod-row">
                 <button type="button" class="btn-text-action text-aksen" data-a-add-prod="${escapeHtml(
                   tenant.id
@@ -804,6 +830,7 @@ const AdminView = (() => {
           <input type="number" id="a-prod-harga" class="form-control" min="0" step="500" value="${
             isEdit ? prod.harga : ""
           }" placeholder="Contoh: 10000" />
+          <p class="form-hint">Isi angka tanpa titik. Contoh: 10000.</p>
         </div>
       `,
       footerButtons: [
