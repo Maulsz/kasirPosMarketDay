@@ -5,7 +5,7 @@
 
 const AdminView = (() => {
   let state = {
-    config: { nama_event: "Market Day", kasir_lihat_semua_tenant: "ya" },
+    config: { nama_event: "Market Day" },
     tenants: [],
     products: [],
     recap: {
@@ -20,7 +20,7 @@ const AdminView = (() => {
     },
     transactions: [],
     activeTab: "rekap",
-    rekapFilterArea: "semua", // 'semua' | 'ikhwan' | 'akhwat'
+    rekapFilterArea: "semua",
     txSearchQuery: "",
     initializedEvents: false
   };
@@ -77,15 +77,34 @@ const AdminView = (() => {
     }
   }
 
+  function renderAdminLoadingSkeleton() {
+    const rekapEl = document.getElementById("admin-tab-rekap");
+    const txEl = document.getElementById("admin-tab-transaksi");
+    const skelHtml = `
+      <div class="admin-section">
+        <div class="skeleton skeleton-line w-40"></div>
+        <div class="table-surface" style="padding:14px;">
+          <div class="skeleton skeleton-line w-100"></div>
+          <div class="skeleton skeleton-line w-80"></div>
+          <div class="skeleton skeleton-line w-60"></div>
+        </div>
+      </div>
+    `;
+    if (state.activeTab === "rekap" && rekapEl) rekapEl.innerHTML = skelHtml;
+    if (state.activeTab === "transaksi" && txEl) txEl.innerHTML = skelHtml;
+  }
+
   async function refreshAdminData() {
     const btn = document.getElementById("admin-refresh-btn");
-    setButtonLoading(btn, true, "Memuat...");
+    setButtonLoading(btn, true, "Menyegarkan...");
+    renderAdminLoadingSkeleton();
     try {
       const data = await api("getAdminData");
       applyAdminData(data);
-      showToast("Data rekap berhasil diperbarui.", "success");
+      showToast("Data rekap diperbarui", "success");
     } catch (err) {
-      showToast(err.message || "Gagal memperbarui data.", "error");
+      renderCurrentTab();
+      showToast(err.message || "Gagal memuat data. Periksa koneksi lalu coba lagi.", "error");
     } finally {
       setButtonLoading(btn, false);
     }
@@ -108,6 +127,7 @@ const AdminView = (() => {
     });
 
     renderCurrentTab();
+    requestAnimationFrame(() => updateTabIndicator(document.getElementById("admin-tab-bar")));
   }
 
   function renderHeader() {
@@ -127,9 +147,23 @@ const AdminView = (() => {
     else if (state.activeTab === "master") renderMasterTab();
   }
 
-  // ========================================================================
-  // TAB 1: REKAP KEUANGAN & PEMBAGIAN PER TENANT
-  // ========================================================================
+  function syncRecapTenantsFromMaster() {
+    const tMap = new Map(state.tenants.map((t) => [t.id, t]));
+    (state.recap.perTenant || []).forEach((rec) => {
+      const cur = tMap.get(rec.id);
+      if (cur) {
+        rec.nama = cur.nama;
+        rec.area = cur.area;
+        rec.dihapus = false;
+      } else {
+        rec.dihapus = true;
+      }
+    });
+  }
+
+  // ==========================================================================
+  // TAB 1: REKAP (UANG PER KASIR & PEMBAGIAN PER TENANT)
+  // ==========================================================================
 
   function renderRekapTab() {
     const container = document.getElementById("admin-tab-rekap");
@@ -145,36 +179,47 @@ const AdminView = (() => {
     const totalItemFiltered = filteredTenants.reduce((s, t) => s + (t.jumlahItem || 0), 0);
 
     container.innerHTML = `
-      <div class="kpi-grid">
-        <div class="kpi-card">
-          <div class="kpi-label">Total Pesanan (Aktif)</div>
-          <div class="kpi-value">${r.totalPesanan || 0}</div>
-          <div class="kpi-sub">Ikhwan: ${r.pesananIkhwan || 0} &bull; Akhwat: ${r.pesananAkhwat || 0}</div>
+      <div class="admin-section">
+        <div class="section-head">
+          <h2 class="section-title">Uang per kasir</h2>
+          <span class="text-muted" style="font-size:13px;">Hanya menghitung pesanan aktif</span>
         </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Total Uang Masuk</div>
-          <div class="kpi-value text-primary">${formatRupiah(r.totalUangMasuk)}</div>
-          <div class="kpi-sub">Gabungan kedua kasir</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Uang di Kasir Ikhwan</div>
-          <div class="kpi-value text-success">${formatRupiah(r.uangKasirIkhwan)}</div>
-          <div class="kpi-sub">${r.pesananIkhwan || 0} pesanan aktif</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Uang di Kasir Akhwat</div>
-          <div class="kpi-value text-success">${formatRupiah(r.uangKasirAkhwat)}</div>
-          <div class="kpi-sub">${r.pesananAkhwat || 0} pesanan aktif</div>
+        <div class="table-surface">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Pos kasir</th>
+                <th class="text-right">Pesanan</th>
+                <th class="text-right">Uang masuk</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Kasir Ikhwan</td>
+                <td class="text-right">${r.pesananIkhwan || 0}</td>
+                <td class="text-right"><strong>${formatRupiah(r.uangKasirIkhwan)}</strong></td>
+              </tr>
+              <tr>
+                <td>Kasir Akhwat</td>
+                <td class="text-right">${r.pesananAkhwat || 0}</td>
+                <td class="text-right"><strong>${formatRupiah(r.uangKasirAkhwat)}</strong></td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>Total</td>
+                <td class="text-right">${r.totalPesanan || 0}</td>
+                <td class="text-right">${formatRupiah(r.totalUangMasuk)}</td>
+              </tr>
+            </tfoot>
+          </table>
         </div>
       </div>
 
-      <div class="card">
-        <div class="filter-row">
-          <div>
-            <h2 style="margin:0 0 4px;">Rekap Pembagian Uang Per Tenant</h2>
-            <span class="text-muted" style="font-size:0.84rem;">Hanya menghitung transaksi berstatus aktif.</span>
-          </div>
-          <div class="btn-group">
+      <div class="admin-section">
+        <div class="section-head">
+          <h2 class="section-title">Pembagian uang per tenant</h2>
+          <div class="filter-group">
             <button type="button" class="btn btn-sm ${
               state.rekapFilterArea === "semua" ? "btn-primary" : "btn-outline"
             }" data-rekap-filter="semua">Semua</button>
@@ -184,56 +229,48 @@ const AdminView = (() => {
             <button type="button" class="btn btn-sm ${
               state.rekapFilterArea === "akhwat" ? "btn-primary" : "btn-outline"
             }" data-rekap-filter="akhwat">Akhwat</button>
-            <button type="button" id="copy-rekap-btn" class="btn btn-sm btn-success">Salin Rekap</button>
+            <button type="button" id="copy-rekap-btn" class="btn btn-sm btn-bayar" style="min-height:40px;">Salin rekap</button>
           </div>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-surface">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Nama Tenant</th>
+                <th>Tenant</th>
                 <th>Area</th>
-                <th class="text-right">Jumlah Pesanan</th>
-                <th class="text-right">Item Terjual</th>
-                <th class="text-right">Total Dibayarkan ke Tenant</th>
+                <th class="text-right">Pesanan</th>
+                <th class="text-right">Item terjual</th>
+                <th class="text-right">Uang tenant</th>
               </tr>
             </thead>
             <tbody>
               ${
                 filteredTenants.length === 0
-                  ? '<tr><td colspan="5" class="empty-state">Tidak ada data tenant pada filter ini.</td></tr>'
+                  ? '<tr><td colspan="5" class="empty-state">Belum ada data tenant pada filter ini.</td></tr>'
                   : filteredTenants
-                      .map(
-                        (t) => `
-                      <tr>
-                        <td>
-                          <strong>${escapeHtml(t.nama)}</strong>
-                          ${
-                            t.status === "nonaktif"
-                              ? ' <span class="badge badge-muted">Nonaktif</span>'
-                              : ""
-                          }
-                        </td>
-                        <td><span class="badge ${
-                          t.area === "ikhwan"
-                            ? "badge-primary"
-                            : t.area === "akhwat"
-                            ? "badge-success"
-                            : "badge-muted"
-                        }">${escapeHtml(t.area)}</span></td>
-                        <td class="text-right">${t.jumlahPesanan}</td>
-                        <td class="text-right">${t.jumlahItem}</td>
-                        <td class="text-right"><strong>${formatRupiah(t.totalUang)}</strong></td>
-                      </tr>
-                    `
-                      )
+                      .map((t) => {
+                        const isDeleted = Boolean(t.dihapus);
+                        return `
+                          <tr class="${isDeleted ? "row-muted" : ""}">
+                            <td>
+                              <strong>${escapeHtml(t.nama)}</strong>${
+                          isDeleted ? ' <span class="text-muted">(dihapus)</span>' : ""
+                        }
+                            </td>
+                            <td>${t.area === "ikhwan" ? "Ikhwan" : t.area === "akhwat" ? "Akhwat" : "-"}</td>
+                            <td class="text-right">${t.jumlahPesanan}</td>
+                            <td class="text-right">${t.jumlahItem}</td>
+                            <td class="text-right"><strong>${formatRupiah(t.totalUang)}</strong></td>
+                          </tr>
+                        `;
+                      })
                       .join("")
               }
             </tbody>
             <tfoot>
-              <tr style="background:var(--surface-alt); font-weight:700;">
-                <td colspan="3">Total (${escapeHtml(state.rekapFilterArea.toUpperCase())})</td>
+              <tr>
+                <td colspan="3">Total (${escapeHtml(state.rekapFilterArea)})</td>
                 <td class="text-right">${totalItemFiltered}</td>
                 <td class="text-right">${formatRupiah(totalTenantFiltered)}</td>
               </tr>
@@ -261,21 +298,20 @@ const AdminView = (() => {
     const eventName = state.config.nama_event || "Market Day";
     const filterLabel =
       state.rekapFilterArea === "semua"
-        ? "Semua Area"
+        ? "Semua area"
         : state.rekapFilterArea === "ikhwan"
         ? "Area Ikhwan"
         : "Area Akhwat";
 
     const lines = [
       `*REKAP ${eventName.toUpperCase()}*`,
-      `Waktu Rekap: ${r.diperbaruiPada || "-"}`,
-      `Filter Tenant: ${filterLabel}`,
+      `Diperbarui: ${r.diperbaruiPada || "-"}`,
+      `Filter: ${filterLabel}`,
       ``,
-      `*RINGKASAN KASIR (TRANSAKSI AKTIF)*`,
-      `- Total Pesanan: ${r.totalPesanan}`,
-      `- Total Uang Masuk: ${formatRupiah(r.totalUangMasuk)}`,
+      `*UANG PER KASIR (AKTIF)*`,
       `- Kasir Ikhwan (${r.pesananIkhwan} pesanan): ${formatRupiah(r.uangKasirIkhwan)}`,
       `- Kasir Akhwat (${r.pesananAkhwat} pesanan): ${formatRupiah(r.uangKasirAkhwat)}`,
+      `- Total (${r.totalPesanan} pesanan): *${formatRupiah(r.totalUangMasuk)}*`,
       ``,
       `*PEMBAGIAN UANG TENANT*`
     ];
@@ -284,8 +320,9 @@ const AdminView = (() => {
       lines.push(`(Belum ada data tenant)`);
     } else {
       filteredTenants.forEach((t, idx) => {
+        const delNote = t.dihapus ? " (dihapus)" : "";
         lines.push(
-          `${idx + 1}. ${t.nama} (${t.area}) — ${t.jumlahPesanan} pesanan, ${t.jumlahItem} item: *${formatRupiah(
+          `${idx + 1}. ${t.nama}${delNote} (${t.area}) — ${t.jumlahPesanan} pesanan, ${t.jumlahItem} item: *${formatRupiah(
             t.totalUang
           )}*`
         );
@@ -295,21 +332,21 @@ const AdminView = (() => {
     const text = lines.join("\n");
     try {
       await navigator.clipboard.writeText(text);
-      showToast("Teks rekap WhatsApp berhasil disalin!", "success");
+      showToast("Rekap disalin", "success");
     } catch (err) {
       openModal({
-        title: "Salin Teks Rekap WhatsApp",
+        title: "Salin teks rekap WhatsApp",
         bodyHtml: `<textarea class="form-control" rows="12" readonly onclick="this.select()">${escapeHtml(
           text
         )}</textarea>`,
-        footerButtons: [{ label: "Tutup", className: "btn btn-primary", onClick: closeModal }]
+        footerButtons: [{ label: "Tutup", className: "btn btn-primary", isPrimary: true, onClick: () => closeModal() }]
       });
     }
   }
 
-  // ========================================================================
-  // TAB 2: DAFTAR SEMUA TRANSAKSI & PEMBATALAN
-  // ========================================================================
+  // ==========================================================================
+  // TAB 2: TRANSAKSI & RESET DATA
+  // ==========================================================================
 
   function renderTransaksiTab() {
     const container = document.getElementById("admin-tab-transaksi");
@@ -322,21 +359,21 @@ const AdminView = (() => {
     });
 
     container.innerHTML = `
-      <div class="card">
-        <div class="filter-row">
-          <h2 style="margin:0;">Daftar Transaksi Kedua Kasir (${filtered.length})</h2>
+      <div class="admin-section">
+        <div class="section-head">
+          <h2 class="section-title">Semua transaksi (${filtered.length})</h2>
           <div style="min-width:240px; flex:1; max-width:340px;">
             <input type="search" id="admin-tx-search" class="form-control" value="${escapeHtml(
               state.txSearchQuery
-            )}" placeholder="Cari No. Pesanan (misal: IKH-001)..." />
+            )}" placeholder="Cari nomor pesanan (IKH-001)" />
           </div>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-surface">
           <table class="data-table">
             <thead>
               <tr>
-                <th>No. Pesanan</th>
+                <th>No. pesanan</th>
                 <th>Waktu</th>
                 <th>Kasir</th>
                 <th class="text-right">Total</th>
@@ -351,24 +388,20 @@ const AdminView = (() => {
                   : filtered
                       .map(
                         (tx) => `
-                      <tr>
+                      <tr class="${tx.status === "batal" ? "row-muted" : ""}">
                         <td><strong>${escapeHtml(tx.no_pesanan)}</strong></td>
                         <td>${escapeHtml(tx.waktu)}</td>
-                        <td><span class="badge ${
-                          tx.kasir === "ikhwan" ? "badge-primary" : "badge-success"
-                        }">${escapeHtml(tx.kasir)}</span></td>
+                        <td>${tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"}</td>
                         <td class="text-right"><strong>${formatRupiah(tx.total)}</strong></td>
-                        <td><span class="badge ${
-                          tx.status === "aktif" ? "badge-success" : "badge-danger"
-                        }">${escapeHtml(tx.status)}</span></td>
+                        <td>${tx.status === "batal" ? '<span class="text-danger">Batal</span>' : "Aktif"}</td>
                         <td class="text-right">
-                          <div class="btn-group" style="justify-content:flex-end;">
-                            <button type="button" class="btn btn-outline btn-sm" data-admin-tx-detail="${escapeHtml(
+                          <div class="manage-row-actions" style="justify-content:flex-end;">
+                            <button type="button" class="btn-text-action" data-admin-tx-detail="${escapeHtml(
                               tx.no_pesanan
                             )}">Rincian</button>
                             ${
                               tx.status === "aktif"
-                                ? `<button type="button" class="btn btn-danger btn-sm" data-admin-tx-cancel="${escapeHtml(
+                                ? `<button type="button" class="btn-text-action text-danger" data-admin-tx-cancel="${escapeHtml(
                                     tx.no_pesanan
                                   )}">Batalkan</button>`
                                 : ""
@@ -385,12 +418,10 @@ const AdminView = (() => {
         </div>
       </div>
 
-      <div class="card" style="border-color:#fecaca;">
-        <div class="card-header">
-          <h3 class="text-danger">Zona Bahaya: Reset Data Transaksi</h3>
-        </div>
-        <p>Tindakan ini akan <strong>menghapus seluruh baris di tab Transaksi dan Detail</strong> di Google Sheets (misalnya setelah uji coba sebelum hari-H). Data <strong>Tenant dan Produk tidak akan dihapus</strong>.</p>
-        <button type="button" id="admin-reset-data-btn" class="btn btn-danger">Reset Semua Data Transaksi</button>
+      <div class="panel danger-zone">
+        <h3>Zona bahaya</h3>
+        <p>Reset data menghapus seluruh baris Transaksi dan Detail di Google Sheets setelah uji coba sebelum hari-H. Data Tenant dan Produk tetap aman.</p>
+        <button type="button" id="admin-reset-data-btn" class="btn btn-danger">Reset semua data transaksi</button>
       </div>
     `;
 
@@ -399,7 +430,6 @@ const AdminView = (() => {
       searchInput.addEventListener("input", (e) => {
         state.txSearchQuery = e.target.value.trim();
         renderTransaksiTab();
-        // Pertahankan fokus dan posisi kursor di kotak pencarian
         const freshInput = document.getElementById("admin-tx-search");
         if (freshInput) {
           freshInput.focus();
@@ -436,8 +466,8 @@ const AdminView = (() => {
       .map(
         (it) => `
         <tr>
-          <td>${escapeHtml(it.nama_produk)}<div class="text-muted" style="font-size:0.78rem">${escapeHtml(
-          tenantMap[it.id_tenant] || it.id_tenant
+          <td>${escapeHtml(it.nama_produk)}<div class="text-muted" style="font-size:13px;">${escapeHtml(
+          it.nama_tenant || tenantMap[it.id_tenant] || it.id_tenant
         )}</div></td>
           <td class="text-right">${formatRupiah(it.harga)}</td>
           <td class="text-right">${it.qty}</td>
@@ -448,15 +478,15 @@ const AdminView = (() => {
       .join("");
 
     openModal({
-      title: `Rincian Transaksi ${tx.no_pesanan}`,
+      title: `Rincian ${tx.no_pesanan}`,
       bodyHtml: `
         <div style="margin-bottom:12px;">
-          <div><strong>Kasir:</strong> ${escapeHtml(tx.kasir)} &bull; <strong>Status:</strong> ${escapeHtml(
+          <div><strong>Kasir:</strong> ${tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"} (${escapeHtml(
         tx.status
-      )}</div>
-          <div class="text-muted" style="font-size:0.85rem;">Waktu: ${escapeHtml(tx.waktu)}</div>
+      )})</div>
+          <div class="text-muted" style="font-size:14px;">Waktu: ${escapeHtml(tx.waktu)}</div>
         </div>
-        <div class="table-wrap">
+        <div class="table-surface">
           <table class="data-table">
             <thead>
               <tr>
@@ -475,32 +505,36 @@ const AdminView = (() => {
           <div class="receipt-line"><span>Kembalian</span><span>${formatRupiah(tx.kembalian)}</span></div>
         </div>
       `,
-      footerButtons: [{ label: "Tutup", className: "btn btn-primary", onClick: closeModal }]
+      footerButtons: [{ label: "Tutup", className: "btn btn-primary", isPrimary: true, onClick: () => closeModal() }]
     });
   }
 
   function confirmCancelTx(noPesanan) {
     openModal({
-      title: `Batalkan Transaksi ${noPesanan}?`,
+      title: `Batalkan pesanan ${noPesanan}?`,
       bodyHtml:
-        "<p>Status transaksi akan diubah menjadi <strong>batal</strong> dan tidak lagi dihitung dalam rekap uang kasir maupun pembagian tenant.</p><p class='text-muted'>Baris transaksi tetap tersimpan di Google Sheets untuk audit.</p>",
+        "<p>Status transaksi akan diubah menjadi batal dan dikeluarkan dari hitungan rekap. Baris transaksi tetap tersimpan di Google Sheets.</p>",
       footerButtons: [
-        { label: "Kembali", className: "btn btn-outline", onClick: closeModal },
+        { label: "Kembali", className: "btn btn-outline", onClick: () => closeModal() },
         {
-          label: "Ya, Batalkan Transaksi",
+          label: "Batalkan transaksi",
           className: "btn btn-danger",
+          isPrimary: true,
           onClick: async (btn) => {
+            setModalBusy(true);
             btn.disabled = true;
             btn.textContent = "Membatalkan...";
             try {
               const data = await api("cancelTransaction", { no_pesanan: noPesanan });
               applyAdminData(data);
+              setModalBusy(false);
               closeModal();
-              showToast(`Transaksi ${noPesanan} telah dibatalkan.`, "success");
+              showToast(`Pesanan ${noPesanan} dibatalkan`, "success");
             } catch (err) {
-              showToast(err.message || "Gagal membatalkan transaksi.", "error");
+              setModalBusy(false);
+              showToast(err.message || "Gagal membatalkan. Periksa koneksi lalu coba lagi.", "error");
               btn.disabled = false;
-              btn.textContent = "Ya, Batalkan Transaksi";
+              btn.textContent = "Batalkan transaksi";
             }
           }
         }
@@ -508,144 +542,92 @@ const AdminView = (() => {
     });
   }
 
-  // ========================================================================
-  // TAB 3: KELOLA SEMUA TENANT & PRODUK (SOFT DELETE)
-  // ========================================================================
+  // ==========================================================================
+  // TAB 3: KELOLA TENANT & PRODUK (DAFTAR BERTINGKAT SEDERHANA, OPTIMISTIC UI)
+  // ==========================================================================
 
   function renderMasterTab() {
     const container = document.getElementById("admin-tab-master");
     if (!container) return;
 
-    const tenantMap = {};
-    state.tenants.forEach((t) => {
-      tenantMap[t.id] = t;
-    });
-
-    container.innerHTML = `
-      <div class="alert alert-info">
-        <strong>Catatan Penghapusan (Soft Delete):</strong> Tombol <em>Hapus (Nonaktifkan)</em> hanya mengubah status menjadi <strong>nonaktif</strong> dan <strong>tidak menghapus baris di Google Sheets</strong>. Hal ini penting agar catatan transaksi lama yang merujuk ke tenant/produk tersebut tidak rusak atau hilang dari rekap.
-      </div>
-
-      <div class="two-col-grid">
-        <div class="card">
-          <div class="card-header">
-            <h3>Semua Tenant (${state.tenants.length})</h3>
-            <button type="button" id="admin-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah Tenant</button>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Nama Tenant</th>
-                  <th>Area</th>
-                  <th>Status</th>
-                  <th class="text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${
-                  state.tenants.length === 0
-                    ? '<tr><td colspan="4" class="empty-state">Belum ada tenant.</td></tr>'
-                    : state.tenants
-                        .map(
-                          (t) => `
-                        <tr>
-                          <td><strong>${escapeHtml(t.nama)}</strong><div class="text-muted" style="font-size:0.78rem">${escapeHtml(
-                            t.id
-                          )}</div></td>
-                          <td><span class="badge ${
-                            t.area === "ikhwan" ? "badge-primary" : "badge-success"
-                          }">${escapeHtml(t.area)}</span></td>
-                          <td><span class="badge ${
-                            t.status === "aktif" ? "badge-success" : "badge-muted"
-                          }">${escapeHtml(t.status)}</span></td>
-                          <td class="text-right">
-                            <div class="btn-group" style="justify-content:flex-end;">
-                              <button type="button" class="btn btn-outline btn-sm" data-a-edit-tenant="${escapeHtml(
-                                t.id
-                              )}">Edit</button>
-                              <button type="button" class="btn ${
-                                t.status === "aktif" ? "btn-danger" : "btn-success"
-                              } btn-sm" data-a-toggle-tenant="${escapeHtml(t.id)}">${
-                            t.status === "aktif" ? "Hapus (Nonaktif)" : "Aktifkan"
-                          }</button>
-                            </div>
-                          </td>
-                        </tr>
-                      `
-                        )
-                        .join("")
-                }
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h3>Semua Produk (${state.products.length})</h3>
-            <button type="button" id="admin-add-prod-btn" class="btn btn-primary btn-sm" ${
-              state.tenants.length === 0 ? "disabled" : ""
-            }>+ Tambah Produk</button>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Produk</th>
-                  <th>Harga</th>
-                  <th>Status</th>
-                  <th class="text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${
-                  state.products.length === 0
-                    ? '<tr><td colspan="4" class="empty-state">Belum ada produk.</td></tr>'
-                    : state.products
-                        .map((p) => {
-                          const t = tenantMap[p.id_tenant];
-                          return `
-                            <tr>
-                              <td>
-                                <strong>${escapeHtml(p.nama)}</strong>
-                                <div class="text-muted" style="font-size:0.78rem">${escapeHtml(
-                                  t ? `${t.nama} (${t.area})` : p.id_tenant
-                                )}</div>
-                              </td>
-                              <td>${formatRupiah(p.harga)}</td>
-                              <td><span class="badge ${
-                                p.status === "aktif" ? "badge-success" : "badge-muted"
-                              }">${escapeHtml(p.status)}</span></td>
-                              <td class="text-right">
-                                <div class="btn-group" style="justify-content:flex-end;">
-                                  <button type="button" class="btn btn-outline btn-sm" data-a-edit-prod="${escapeHtml(
-                                    p.id
-                                  )}">Edit</button>
-                                  <button type="button" class="btn ${
-                                    p.status === "aktif" ? "btn-danger" : "btn-success"
-                                  } btn-sm" data-a-toggle-prod="${escapeHtml(p.id)}">${
-                            p.status === "aktif" ? "Hapus (Nonaktif)" : "Aktifkan"
-                          }</button>
-                                </div>
-                              </td>
-                            </tr>
-                          `;
-                        })
-                        .join("")
-                }
-              </tbody>
-            </table>
-          </div>
-        </div>
+    const headerHtml = `
+      <div class="manage-header-bar">
+        <h2 class="manage-header-title">Tenant dan produk</h2>
+        <button type="button" id="admin-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah tenant</button>
       </div>
     `;
 
-    const addT = document.getElementById("admin-add-tenant-btn");
-    if (addT) addT.addEventListener("click", () => openAdminTenantModal(null));
+    if (state.tenants.length === 0) {
+      container.innerHTML = `
+        <div class="panel manage-panel">
+          ${headerHtml}
+          <div class="empty-state-cta">
+            <p style="margin:0;">Belum ada tenant. Tambah tenant pertama untuk mulai.</p>
+            <button type="button" id="admin-empty-add-tenant-btn" class="btn btn-primary">+ Tambah tenant</button>
+          </div>
+        </div>
+      `;
+      bindMasterHeaderEvents();
+      const emptyBtn = document.getElementById("admin-empty-add-tenant-btn");
+      if (emptyBtn) emptyBtn.addEventListener("click", () => openAdminTenantModal(null));
+      return;
+    }
 
-    const addP = document.getElementById("admin-add-prod-btn");
-    if (addP) addP.addEventListener("click", () => openAdminProductModal(null));
+    const listHtml = state.tenants
+      .map((tenant) => {
+        const areaText = tenant.area === "ikhwan" ? "Ikhwan" : "Akhwat";
+        const isSavingT = tenant.id.startsWith("tmp_");
+        const tenantProducts = state.products.filter((p) => p.id_tenant === tenant.id);
+
+        const prodRowsHtml = tenantProducts
+          .map((p) => {
+            const isSavingP = p.id.startsWith("tmp_");
+            return `
+              <div class="manage-prod-row">
+                <div class="manage-prod-main">
+                  <span class="manage-prod-name">${escapeHtml(p.nama)}${
+              isSavingP ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
+            }</span>
+                  <span class="manage-prod-price">${formatRupiah(p.harga)}</span>
+                </div>
+                <div class="manage-row-actions">
+                  <button type="button" class="btn-text-action" data-a-edit-prod="${escapeHtml(p.id)}">Edit</button>
+                  <button type="button" class="btn-text-action text-danger" data-a-del-prod="${escapeHtml(p.id)}">Hapus</button>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="manage-tenant-block">
+            <div class="manage-tenant-row">
+              <div class="manage-tenant-name-wrap">
+                <span class="manage-tenant-name">${escapeHtml(tenant.nama)}${
+          isSavingT ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
+        }</span>
+                <span class="manage-area-tag">${areaText}</span>
+              </div>
+              <div class="manage-row-actions">
+                <button type="button" class="btn-text-action" data-a-edit-tenant="${escapeHtml(tenant.id)}">Edit</button>
+                <button type="button" class="btn-text-action text-danger" data-a-del-tenant="${escapeHtml(tenant.id)}">Hapus</button>
+              </div>
+            </div>
+            <div class="manage-prod-list">
+              ${prodRowsHtml}
+              <div class="manage-add-prod-row">
+                <button type="button" class="btn-text-action text-aksen" data-a-add-prod="${escapeHtml(
+                  tenant.id
+                )}">+ Tambah produk</button>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    container.innerHTML = `<div class="panel manage-panel">${headerHtml}<div>${listHtml}</div></div>`;
+    bindMasterHeaderEvents();
 
     container.querySelectorAll("[data-a-edit-tenant]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -654,35 +636,58 @@ const AdminView = (() => {
       });
     });
 
-    container.querySelectorAll("[data-a-toggle-tenant]").forEach((btn) => {
+    container.querySelectorAll("[data-a-del-tenant]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const t = state.tenants.find((x) => x.id === btn.dataset.aToggleTenant);
-        if (t) adminToggleStatus("tenant", t.id, t.status === "aktif" ? "nonaktif" : "aktif", btn);
+        const t = state.tenants.find((x) => x.id === btn.dataset.aDelTenant);
+        if (t) handleAdminDeleteTenant(t);
+      });
+    });
+
+    container.querySelectorAll("[data-a-add-prod]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const t = state.tenants.find((x) => x.id === btn.dataset.aAddProd);
+        if (t) openAdminProductModal(null, t);
       });
     });
 
     container.querySelectorAll("[data-a-edit-prod]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const p = state.products.find((x) => x.id === btn.dataset.aEditProd);
-        if (p) openAdminProductModal(p);
+        if (p) {
+          const t = state.tenants.find((x) => x.id === p.id_tenant);
+          openAdminProductModal(p, t);
+        }
       });
     });
 
-    container.querySelectorAll("[data-a-toggle-prod]").forEach((btn) => {
+    container.querySelectorAll("[data-a-del-prod]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const p = state.products.find((x) => x.id === btn.dataset.aToggleProd);
-        if (p) adminToggleStatus("produk", p.id, p.status === "aktif" ? "nonaktif" : "aktif", btn);
+        const p = state.products.find((x) => x.id === btn.dataset.aDelProd);
+        if (p) handleAdminDeleteProduct(p);
       });
     });
+  }
+
+  function bindMasterHeaderEvents() {
+    const addT = document.getElementById("admin-add-tenant-btn");
+    if (addT) {
+      addT.addEventListener("click", () => openAdminTenantModal(null));
+    }
+  }
+
+  function refreshMasterAndRecap() {
+    syncRecapTenantsFromMaster();
+    if (state.activeTab === "master") renderMasterTab();
+    if (state.activeTab === "rekap") renderRekapTab();
   }
 
   function openAdminTenantModal(tenant) {
     const isEdit = Boolean(tenant);
     openModal({
-      title: isEdit ? `Edit Tenant (${tenant.id})` : "Tambah Tenant Baru",
+      title: isEdit ? "Edit tenant" : "Tambah tenant",
       bodyHtml: `
         <div class="form-group">
-          <label for="a-tenant-nama" class="form-label">Nama Tenant</label>
+          <label for="a-tenant-nama" class="form-label">Nama tenant</label>
           <input type="text" id="a-tenant-nama" class="form-control" maxlength="80" value="${escapeHtml(
             isEdit ? tenant.nama : ""
           )}" placeholder="Contoh: Kedai Kopi Santri" />
@@ -694,43 +699,85 @@ const AdminView = (() => {
             <option value="akhwat" ${isEdit && tenant.area === "akhwat" ? "selected" : ""}>Akhwat</option>
           </select>
         </div>
-        <div class="form-group">
-          <label for="a-tenant-status" class="form-label">Status</label>
-          <select id="a-tenant-status" class="form-control">
-            <option value="aktif" ${!isEdit || tenant.status === "aktif" ? "selected" : ""}>Aktif</option>
-            <option value="nonaktif" ${isEdit && tenant.status === "nonaktif" ? "selected" : ""}>Nonaktif</option>
-          </select>
-        </div>
       `,
       footerButtons: [
-        { label: "Batal", className: "btn btn-outline", onClick: closeModal },
+        { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
         {
           label: "Simpan",
           className: "btn btn-primary",
-          onClick: async (btn) => {
+          isPrimary: true,
+          onClick: () => {
             const nama = document.getElementById("a-tenant-nama").value.trim();
             const area = document.getElementById("a-tenant-area").value;
-            const status = document.getElementById("a-tenant-status").value;
             if (!nama) {
               showToast("Nama tenant wajib diisi.", "error");
               return;
             }
-            btn.disabled = true;
-            btn.textContent = "Menyimpan...";
-            try {
-              const data = await api("saveTenant", {
-                id: isEdit ? tenant.id : "",
-                nama,
-                area,
-                status
+            closeModal();
+
+            const prevSnapshot = state.tenants.map((t) => ({ ...t }));
+            if (isEdit) {
+              const targetId = tenant.id;
+              const applyEdit = () => {
+                const resolved = MasterSync.resolveId(targetId);
+                const t = state.tenants.find((x) => x.id === resolved || x.id === targetId);
+                if (t) {
+                  t.nama = nama;
+                  t.area = area;
+                }
+                refreshMasterAndRecap();
+              };
+              applyEdit();
+              showToast("Tersimpan", "success");
+              MasterSync.enqueue({
+                action: "saveTenant",
+                payload: { id: targetId, nama, area },
+                errorMessage: "Gagal menyimpan tenant. Periksa koneksi lalu coba lagi.",
+                onSuccess: (res) => {
+                  if (res && res.tenant) {
+                    const t = state.tenants.find((x) => x.id === res.tenant.id);
+                    if (t) Object.assign(t, res.tenant);
+                    refreshMasterAndRecap();
+                  }
+                },
+                onRollback: () => {
+                  state.tenants = prevSnapshot;
+                  refreshMasterAndRecap();
+                },
+                onReapply: applyEdit
               });
-              applyAdminData(data);
-              closeModal();
-              showToast("Tenant berhasil disimpan.", "success");
-            } catch (err) {
-              showToast(err.message || "Gagal menyimpan tenant.", "error");
-              btn.disabled = false;
-              btn.textContent = "Simpan";
+            } else {
+              const tmpId = "tmp_t_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+              const newTenant = { id: tmpId, nama, area };
+              const applyAdd = () => {
+                if (!state.tenants.some((x) => x.id === tmpId)) {
+                  state.tenants.push({ ...newTenant });
+                }
+                refreshMasterAndRecap();
+              };
+              applyAdd();
+              showToast("Tersimpan", "success");
+              MasterSync.enqueue({
+                action: "saveTenant",
+                tempId: tmpId,
+                payload: { id: "", nama, area },
+                errorMessage: "Gagal menambah tenant. Periksa koneksi lalu coba lagi.",
+                onSuccess: (res) => {
+                  if (res && res.tenant) {
+                    const idx = state.tenants.findIndex((x) => x.id === tmpId);
+                    if (idx !== -1) state.tenants[idx] = res.tenant;
+                    state.products.forEach((p) => {
+                      if (p.id_tenant === tmpId) p.id_tenant = res.tenant.id;
+                    });
+                    refreshMasterAndRecap();
+                  }
+                },
+                onRollback: () => {
+                  state.tenants = prevSnapshot;
+                  refreshMasterAndRecap();
+                },
+                onReapply: applyAdd
+              });
             }
           }
         }
@@ -738,81 +785,108 @@ const AdminView = (() => {
     });
   }
 
-  function openAdminProductModal(prod) {
+  function openAdminProductModal(prod, tenant) {
     const isEdit = Boolean(prod);
+    const idTenant = isEdit ? prod.id_tenant : tenant ? tenant.id : "";
+    const tenantName = tenant ? tenant.nama : "";
+
     openModal({
-      title: isEdit ? `Edit Produk (${prod.id})` : "Tambah Produk Baru",
+      title: isEdit ? "Edit produk" : `Tambah produk (${tenantName})`,
       bodyHtml: `
         <div class="form-group">
-          <label for="a-prod-tenant" class="form-label">Tenant</label>
-          <select id="a-prod-tenant" class="form-control">
-            ${state.tenants
-              .map(
-                (t) =>
-                  `<option value="${escapeHtml(t.id)}" ${
-                    isEdit && prod.id_tenant === t.id ? "selected" : ""
-                  }>${escapeHtml(t.nama)} (${escapeHtml(t.area)} - ${escapeHtml(t.status)})</option>`
-              )
-              .join("")}
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="a-prod-nama" class="form-label">Nama Produk</label>
+          <label for="a-prod-nama" class="form-label">Nama produk</label>
           <input type="text" id="a-prod-nama" class="form-control" maxlength="100" value="${escapeHtml(
             isEdit ? prod.nama : ""
           )}" placeholder="Contoh: Sosis Bakar" />
         </div>
         <div class="form-group">
-          <label for="a-prod-harga" class="form-label">Harga (Rp, bilangan bulat)</label>
+          <label for="a-prod-harga" class="form-label">Harga (Rp)</label>
           <input type="number" id="a-prod-harga" class="form-control" min="0" step="500" value="${
             isEdit ? prod.harga : ""
           }" placeholder="Contoh: 10000" />
         </div>
-        <div class="form-group">
-          <label for="a-prod-status" class="form-label">Status</label>
-          <select id="a-prod-status" class="form-control">
-            <option value="aktif" ${!isEdit || prod.status === "aktif" ? "selected" : ""}>Aktif</option>
-            <option value="nonaktif" ${isEdit && prod.status === "nonaktif" ? "selected" : ""}>Nonaktif</option>
-          </select>
-        </div>
       `,
       footerButtons: [
-        { label: "Batal", className: "btn btn-outline", onClick: closeModal },
+        { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
         {
           label: "Simpan",
           className: "btn btn-primary",
-          onClick: async (btn) => {
-            const id_tenant = document.getElementById("a-prod-tenant").value;
+          isPrimary: true,
+          onClick: () => {
             const nama = document.getElementById("a-prod-nama").value.trim();
             const harga = Number(document.getElementById("a-prod-harga").value);
-            const status = document.getElementById("a-prod-status").value;
 
             if (!nama) {
               showToast("Nama produk wajib diisi.", "error");
               return;
             }
             if (!isFinite(harga) || Math.floor(harga) !== harga || harga < 0) {
-              showToast("Harga harus bilangan bulat >= 0.", "error");
+              showToast("Harga harus bilangan bulat Rp >= 0.", "error");
               return;
             }
+            closeModal();
 
-            btn.disabled = true;
-            btn.textContent = "Menyimpan...";
-            try {
-              const data = await api("saveProduct", {
-                id: isEdit ? prod.id : "",
-                id_tenant,
-                nama,
-                harga,
-                status
+            const prevSnapshot = state.products.map((p) => ({ ...p }));
+            if (isEdit) {
+              const targetId = prod.id;
+              const applyEdit = () => {
+                const resolved = MasterSync.resolveId(targetId);
+                const p = state.products.find((x) => x.id === resolved || x.id === targetId);
+                if (p) {
+                  p.nama = nama;
+                  p.harga = harga;
+                }
+                refreshMasterAndRecap();
+              };
+              applyEdit();
+              showToast("Tersimpan", "success");
+              MasterSync.enqueue({
+                action: "saveProduct",
+                payload: { id: targetId, id_tenant: idTenant, nama, harga },
+                errorMessage: "Gagal menyimpan produk. Periksa koneksi lalu coba lagi.",
+                onSuccess: (res) => {
+                  if (res && res.product) {
+                    const p = state.products.find((x) => x.id === res.product.id);
+                    if (p) Object.assign(p, res.product);
+                    refreshMasterAndRecap();
+                  }
+                },
+                onRollback: () => {
+                  state.products = prevSnapshot;
+                  refreshMasterAndRecap();
+                },
+                onReapply: applyEdit
               });
-              applyAdminData(data);
-              closeModal();
-              showToast("Produk berhasil disimpan.", "success");
-            } catch (err) {
-              showToast(err.message || "Gagal menyimpan produk.", "error");
-              btn.disabled = false;
-              btn.textContent = "Simpan";
+            } else {
+              const tmpId = "tmp_p_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+              const newProd = { id: tmpId, id_tenant: idTenant, nama, harga };
+              const applyAdd = () => {
+                const resolvedTid = MasterSync.resolveId(idTenant);
+                if (!state.products.some((x) => x.id === tmpId)) {
+                  state.products.push({ ...newProd, id_tenant: resolvedTid });
+                }
+                refreshMasterAndRecap();
+              };
+              applyAdd();
+              showToast("Tersimpan", "success");
+              MasterSync.enqueue({
+                action: "saveProduct",
+                tempId: tmpId,
+                payload: { id: "", id_tenant: idTenant, nama, harga },
+                errorMessage: "Gagal menambah produk. Periksa koneksi lalu coba lagi.",
+                onSuccess: (res) => {
+                  if (res && res.product) {
+                    const idx = state.products.findIndex((x) => x.id === tmpId);
+                    if (idx !== -1) state.products[idx] = res.product;
+                    refreshMasterAndRecap();
+                  }
+                },
+                onRollback: () => {
+                  state.products = prevSnapshot;
+                  refreshMasterAndRecap();
+                },
+                onReapply: applyAdd
+              });
             }
           }
         }
@@ -820,28 +894,100 @@ const AdminView = (() => {
     });
   }
 
-  async function adminToggleStatus(type, id, newStatus, btnEl) {
-    if (btnEl) btnEl.disabled = true;
-    try {
-      const data = await api("toggleStatus", { type, id, status: newStatus });
-      applyAdminData(data);
-      showToast(`Status berhasil diubah menjadi ${newStatus}.`, "success");
-    } catch (err) {
-      showToast(err.message || "Gagal mengubah status.", "error");
-      if (btnEl) btnEl.disabled = false;
-    }
+  function handleAdminDeleteProduct(prod) {
+    openDeleteProductConfirm({
+      product: prod,
+      onConfirm: () => {
+        const snapshotProducts = state.products.map((p) => ({ ...p }));
+        const targetId = prod.id;
+        const removeOptimistic = () => {
+          state.products = state.products.filter((p) => p.id !== targetId);
+          refreshMasterAndRecap();
+        };
+        const restoreSnapshot = () => {
+          state.products = snapshotProducts;
+          refreshMasterAndRecap();
+        };
+
+        MasterSync.scheduleUndoDelete({
+          key: "a_del_prod_" + targetId,
+          message: "Dihapus",
+          onOptimisticRemove: removeOptimistic,
+          onUndo: restoreSnapshot,
+          onCommit: () => {
+            MasterSync.enqueue({
+              action: "deleteProduct",
+              payload: { id: targetId },
+              errorMessage: "Gagal menghapus produk. Periksa koneksi lalu coba lagi.",
+              onRollback: restoreSnapshot,
+              onReapply: removeOptimistic
+            });
+          }
+        });
+      }
+    });
   }
+
+  function handleAdminDeleteTenant(tenant) {
+    const affectedProducts = state.products.filter(
+      (p) => p.id_tenant === tenant.id
+    );
+    openDeleteTenantChoiceModal({
+      tenant,
+      productCount: affectedProducts.length,
+      onChooseMode: (mode) => {
+        const snapshotTenants = state.tenants.map((t) => ({ ...t }));
+        const snapshotProducts = state.products.map((p) => ({ ...p }));
+        const targetId = tenant.id;
+
+        const removeOptimistic = () => {
+          state.products = state.products.filter((p) => p.id_tenant !== targetId);
+          if (mode === "semua") {
+            state.tenants = state.tenants.filter((t) => t.id !== targetId);
+          }
+          refreshMasterAndRecap();
+        };
+
+        const restoreSnapshot = () => {
+          state.tenants = snapshotTenants;
+          state.products = snapshotProducts;
+          refreshMasterAndRecap();
+        };
+
+        MasterSync.scheduleUndoDelete({
+          key: "a_del_tenant_" + targetId + "_" + mode,
+          message: "Dihapus",
+          onOptimisticRemove: removeOptimistic,
+          onUndo: restoreSnapshot,
+          onCommit: () => {
+            MasterSync.enqueue({
+              action: "deleteTenant",
+              payload: { id: targetId, mode },
+              errorMessage: "Gagal menghapus tenant. Periksa koneksi lalu coba lagi.",
+              onRollback: restoreSnapshot,
+              onReapply: removeOptimistic
+            });
+          }
+        });
+      }
+    });
+  }
+
+  // ==========================================================================
+  // RESET DATA TRANSAKSI (KONFIRMASI GANDA + KETIK "RESET")
+  // ==========================================================================
 
   function openResetStep1Modal() {
     openModal({
-      title: "Konfirmasi 1/2: Hapus Semua Transaksi?",
+      title: "Hapus semua transaksi?",
       bodyHtml:
-        "<p>Anda akan menghapus <strong>SELURUH data Transaksi dan Detail</strong> di Google Sheets. Tindakan ini <strong>tidak dapat dibatalkan</strong>.</p><p>Pastikan Anda sudah menyalin rekap atau hanya melakukan ini setelah simulasi sebelum hari-H.</p>",
+        "<p>Semua baris Transaksi dan Detail di Google Sheets akan dihapus permanen. Data Tenant dan Produk tetap aman.</p>",
       footerButtons: [
-        { label: "Batal", className: "btn btn-outline", onClick: closeModal },
+        { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
         {
-          label: "Lanjutkan ke Konfirmasi Akhir",
+          label: "Lanjutkan",
           className: "btn btn-danger",
+          isPrimary: true,
           onClick: openResetStep2Modal
         }
       ]
@@ -850,35 +996,39 @@ const AdminView = (() => {
 
   function openResetStep2Modal() {
     openModal({
-      title: "Konfirmasi 2/2: Ketik RESET",
+      title: "Ketik RESET untuk konfirmasi",
       bodyHtml: `
-        <p>Untuk benar-benar menghapus seluruh baris Transaksi dan Detail, ketik kata <strong>RESET</strong> (huruf kapital) di bawah ini:</p>
+        <p>Ketik kata <strong>RESET</strong> dengan huruf kapital untuk menghapus seluruh data transaksi:</p>
         <div class="form-group">
           <input type="text" id="reset-confirm-input" class="form-control" placeholder="Ketik RESET" autocomplete="off" />
         </div>
       `,
       footerButtons: [
-        { label: "Batal", className: "btn btn-outline", onClick: closeModal },
+        { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
         {
-          label: "Hapus Permanen Sekarang",
+          label: "Hapus permanen",
           className: "btn btn-danger",
+          isPrimary: true,
           onClick: async (btn) => {
             const val = document.getElementById("reset-confirm-input").value.trim();
             if (val !== "RESET") {
-              showToast('Anda harus mengetik "RESET" dengan huruf kapital.', "error");
+              showToast('Ketik "RESET" dengan huruf kapital.', "error");
               return;
             }
+            setModalBusy(true);
             btn.disabled = true;
             btn.textContent = "Menghapus...";
             try {
               const data = await api("resetData", { confirmText: val });
               applyAdminData(data);
+              setModalBusy(false);
               closeModal();
-              showToast("Semua data transaksi & detail berhasil direset.", "success");
+              showToast("Data transaksi direset", "success");
             } catch (err) {
-              showToast(err.message || "Gagal mereset data.", "error");
+              setModalBusy(false);
+              showToast(err.message || "Gagal mereset data. Periksa koneksi lalu coba lagi.", "error");
               btn.disabled = false;
-              btn.textContent = "Hapus Permanen Sekarang";
+              btn.textContent = "Hapus permanen";
             }
           }
         }

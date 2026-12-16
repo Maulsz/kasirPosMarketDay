@@ -2,18 +2,17 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kasir Market Day Sekolah</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Kasir Market Day</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body data-stasiun="admin">
   <!-- Wadah notifikasi toast -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <!-- Wadah modal universal -->
   <div id="modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-hidden="true">
     <div class="modal-card">
-      <div class="modal-handle" aria-hidden="true"></div>
       <div class="modal-header">
         <h3 id="modal-title" class="modal-title">Judul</h3>
         <button type="button" id="modal-close-btn" class="btn-icon" aria-label="Tutup">&times;</button>
@@ -25,15 +24,12 @@
 
   <!-- 1. HALAMAN LOGIN -->
   <main id="view-login" class="login-page hidden">
-    <div class="login-card">
-      <div class="login-brand">
-        <div class="brand-badge">POS</div>
-        <h1>Kasir Market Day</h1>
-        <p class="text-muted">Masukkan password untuk masuk.</p>
-      </div>
+    <div class="panel login-box">
+      <h1 id="login-title" class="login-title">Market Day</h1>
+      <p class="login-sub">Masukkan password untuk masuk.</p>
 
-      <div id="login-config-warning" class="alert alert-warning hidden">
-        <strong>Konfigurasi belum selesai:</strong> Buka file <code>js/config.js</code> dan isi <code>API_URL</code> dengan link Web App Apps Script Anda.
+      <div id="login-config-warning" class="inline-notice hidden">
+        Konfigurasi belum selesai. Buka <code>js/config.js</code> dan isi <code>API_URL</code> dengan link Web App Apps Script.
       </div>
 
       <form id="login-form" autocomplete="off">
@@ -51,15 +47,14 @@
             <button
               type="button"
               id="toggle-password-btn"
-              class="btn-toggle-pass"
+              class="btn btn-outline btn-toggle-pass"
               aria-label="Lihat atau sembunyikan password"
             >
               Lihat
             </button>
           </div>
+          <div id="login-error" class="field-error hidden" role="alert"></div>
         </div>
-
-        <div id="login-error" class="alert alert-danger hidden"></div>
 
         <button type="submit" id="login-submit-btn" class="btn btn-primary btn-block btn-lg">
           <span class="btn-text">Masuk</span>
@@ -73,19 +68,17 @@
     </div>
   </main>
 
-  <!-- 2. TAMPILAN SKELETON (SAAT MEMULIHKAN SESI KASIR) -->
+  <!-- 2. TAMPILAN SKELETON (saat memulihkan sesi kasir) -->
   <section id="view-skeleton" class="app-shell hidden" aria-label="Menyiapkan data kasir">
     <header class="topbar">
-      <div class="topbar-left">
+      <div class="topbar-inner">
         <div class="skeleton skeleton-title"></div>
-      </div>
-      <div class="topbar-right">
         <div class="skeleton skeleton-pill"></div>
       </div>
     </header>
     <div class="container skeleton-grid">
-      <div class="card">
-        <div class="skeleton skeleton-line w-60"></div>
+      <div class="panel" style="padding:16px;">
+        <div class="skeleton skeleton-line w-40"></div>
         <div class="skeleton-products">
           <div class="skeleton skeleton-box"></div>
           <div class="skeleton skeleton-box"></div>
@@ -93,8 +86,8 @@
           <div class="skeleton skeleton-box"></div>
         </div>
       </div>
-      <div class="card">
-        <div class="skeleton skeleton-line w-40"></div>
+      <div class="panel" style="padding:16px;">
+        <div class="skeleton skeleton-line w-60"></div>
         <div class="skeleton skeleton-line w-100"></div>
         <div class="skeleton skeleton-line w-80"></div>
       </div>
@@ -104,132 +97,128 @@
   <!-- 3. HALAMAN KASIR -->
   <section id="view-kasir" class="app-shell hidden">
     <header class="topbar">
-      <div class="topbar-left">
-        <div>
-          <div id="kasir-event-title" class="event-name">Market Day</div>
-          <div class="topbar-meta">
-            <span id="kasir-role-badge" class="badge badge-primary">Kasir</span>
-            <span id="kasir-summary-badge" class="summary-inline">0 pesanan • Rp 0</span>
-          </div>
+      <div class="topbar-inner">
+        <div class="topbar-title-group">
+          <h1 id="kasir-role-title" class="page-title">Kasir Ikhwan</h1>
+          <span id="kasir-event-title" class="event-tag">Market Day</span>
+        </div>
+        <div class="topbar-stats">
+          <span class="stat-item">Pesanan: <strong id="kasir-total-orders">0</strong></span>
+          <span class="stat-item">Uang di kasir: <strong id="kasir-total-cash">Rp 0</strong></span>
+          <button type="button" id="kasir-logout-btn" class="btn btn-outline btn-sm">Keluar</button>
         </div>
       </div>
-      <div class="topbar-right">
-        <button type="button" id="kasir-logout-btn" class="btn btn-outline btn-sm">Logout</button>
-      </div>
+      <nav class="tab-bar" id="kasir-tab-bar" aria-label="Menu kasir">
+        <button type="button" class="tab-btn active" data-kasir-tab="transaksi">Transaksi</button>
+        <button type="button" class="tab-btn" data-kasir-tab="kelola">Kelola Tenant &amp; Produk</button>
+        <span class="tab-indicator" aria-hidden="true"></span>
+      </nav>
     </header>
 
-    <nav class="tab-bar" id="kasir-tab-bar" aria-label="Menu kasir">
-      <button type="button" class="tab-btn active" data-kasir-tab="transaksi">Transaksi</button>
-      <button type="button" class="tab-btn" data-kasir-tab="kelola">Kelola Tenant &amp; Produk</button>
-      <span class="tab-indicator" aria-hidden="true"></span>
-    </nav>
-
-    <div id="kasir-tab-transaksi" class="container tab-panel">
-      <!-- Ringkasan kasir sendiri -->
-      <div class="stats-strip">
-        <div class="stat-pill">
-          <span class="stat-label">No. Pesanan Berikutnya</span>
-          <strong id="kasir-next-order" class="stat-value text-primary">IKH-001</strong>
-        </div>
-        <div class="stat-pill">
-          <span class="stat-label">Pesanan Terkirim (Aktif)</span>
-          <strong id="kasir-total-orders" class="stat-value">0</strong>
-        </div>
-        <div class="stat-pill">
-          <span class="stat-label">Uang Dipegang Kasir</span>
-          <strong id="kasir-total-cash" class="stat-value text-success">Rp 0</strong>
-        </div>
-      </div>
-
+    <div id="kasir-tab-transaksi" class="container">
       <div class="kasir-layout">
-        <!-- Kolom Kiri: Daftar Produk per Tenant -->
+        <!-- Kolom Kiri: Cari & Daftar Produk per Tenant -->
         <div class="kasir-menu-col">
-          <div class="section-toolbar">
+          <div class="search-wrap">
             <input
               type="search"
               id="kasir-search-input"
               class="form-control"
-              placeholder="Cari nama produk atau tenant..."
+              placeholder="Cari produk"
+              aria-label="Cari produk"
             />
           </div>
           <div id="kasir-product-list" class="tenant-groups"></div>
         </div>
 
-        <!-- Kolom Kanan: Keranjang, Pembayaran & Pesanan Terakhir -->
-        <div id="kasir-cart-col" class="kasir-cart-col">
-          <div class="card cart-card">
-            <div class="card-header">
-              <h2>Keranjang Pesanan</h2>
-              <button type="button" id="cart-clear-btn" class="btn btn-ghost btn-sm text-danger">
+        <!-- Kolom Kanan: Nota Sticky (Desktop) / Bawah (HP) + Pesanan Terakhir -->
+        <aside id="kasir-cart-col" class="kasir-cart-col" aria-label="Nota dan pembayaran">
+          <div class="panel nota-panel">
+            <div class="nota-header">
+              <div class="nota-title-wrap">
+                <span class="nota-label">Nota</span>
+                <strong id="kasir-next-order" class="nota-number">IKH-001</strong>
+              </div>
+              <button type="button" id="cart-clear-btn" class="btn-text-action text-danger">
                 Kosongkan
               </button>
             </div>
 
             <div id="cart-items-list" class="cart-items-list">
-              <p class="empty-state">Ketuk produk untuk menambahkan ke pesanan.</p>
+              <p class="empty-state">Ketuk produk untuk mengisi nota.</p>
             </div>
 
-            <div class="cart-totals">
-              <div class="total-row">
-                <span>Total Belanja</span>
-                <strong id="cart-total-display" class="total-amount">Rp 0</strong>
-              </div>
+            <div class="nota-total-row">
+              <span>Total</span>
+              <strong id="cart-total-display" class="total-amount">Rp 0</strong>
             </div>
 
             <div class="payment-box">
-              <label for="payment-input" class="form-label">Uang Diterima (Rp)</label>
-              <input
-                type="number"
-                id="payment-input"
-                class="form-control input-lg"
-                inputmode="numeric"
-                min="0"
-                step="500"
-                placeholder="0"
-              />
-              <div class="quick-cash-grid">
-                <button type="button" class="btn btn-quick" data-cash="exact">Uang Pas</button>
-                <button type="button" class="btn btn-quick" data-cash="10000">10 rb</button>
-                <button type="button" class="btn btn-quick" data-cash="20000">20 rb</button>
-                <button type="button" class="btn btn-quick" data-cash="50000">50 rb</button>
-                <button type="button" class="btn btn-quick" data-cash="100000">100 rb</button>
+              <label for="payment-input" class="form-label">Uang diterima</label>
+              <div class="currency-input-wrap">
+                <span class="currency-prefix" aria-hidden="true">Rp</span>
+                <input
+                  type="text"
+                  id="payment-input"
+                  class="currency-input"
+                  inputmode="numeric"
+                  maxlength="12"
+                  placeholder="Ketik nominal uang"
+                  autocomplete="off"
+                />
+                <button
+                  type="button"
+                  id="payment-clear-btn"
+                  class="currency-clear hidden"
+                  aria-label="Kosongkan uang diterima"
+                >
+                  &times;
+                </button>
               </div>
+
+              <div id="quick-cash-grid" class="quick-cash-grid" role="group" aria-label="Pilihan cepat nominal uang"></div>
+
               <div id="change-display" class="change-box">
-                <span>Kembalian:</span>
-                <strong>Rp 0</strong>
+                <span id="change-label" class="change-label">Kembalian</span>
+                <strong id="change-amount" class="change-amount">Rp 0</strong>
               </div>
-              <button type="button" id="pay-submit-btn" class="btn btn-success btn-block btn-lg" disabled>
-                Bayar &amp; Catat Pesanan
+              <div id="large-change-warning" class="large-change-warning hidden">
+                Kembalian besar. Cek lagi nominal uang diterima.
+              </div>
+
+              <button type="button" id="pay-submit-btn" class="btn btn-bayar btn-block" disabled>
+                Bayar
               </button>
-              <div id="pay-confirm-banner" class="pay-confirm-banner" aria-live="polite"></div>
+              <div id="pay-reason" class="pay-reason">Nota masih kosong</div>
             </div>
           </div>
 
-          <div class="card recent-card">
-            <div class="card-header">
-              <h2>Pesanan Terakhir</h2>
-              <span id="queue-pending-badge" class="badge badge-warning hidden">Mengirim...</span>
+          <!-- Pesanan Terakhir -->
+          <div class="panel recent-panel">
+            <div class="recent-header">
+              <h2 class="recent-title">Pesanan terakhir</h2>
+              <span id="queue-pending-badge" class="recent-pending hidden">Mengirim...</span>
             </div>
             <div id="recent-orders-list" class="recent-orders-list">
-              <p class="empty-state">Belum ada pesanan pada sesi ini.</p>
+              <p class="empty-state-inline">Belum ada pesanan pada sesi ini.</p>
             </div>
           </div>
-        </div>
+        </aside>
       </div>
 
-      <!-- Bilah cepat mengambang khusus layar HP agar langsung lompat ke keranjang -->
-      <div id="mobile-cart-bar" class="mobile-cart-bar hidden">
-        <div class="mobile-cart-info">
+      <!-- Bilah bawah sederhana khusus HP -->
+      <div id="mobile-cart-bar" class="mobile-cart-bar">
+        <div class="mobile-cart-summary">
           <span id="mobile-cart-count">0 item</span>
           <strong id="mobile-cart-total">Rp 0</strong>
         </div>
-        <button type="button" id="mobile-jump-cart-btn" class="btn btn-primary btn-sm">
-          Ke Pembayaran &darr;
+        <button type="button" id="mobile-jump-cart-btn" class="btn btn-bayar btn-mobile-nota">
+          Bayar
         </button>
       </div>
     </div>
 
-    <div id="kasir-tab-kelola" class="container tab-panel hidden">
+    <div id="kasir-tab-kelola" class="container hidden">
       <div id="kasir-manage-container"></div>
     </div>
   </section>
@@ -237,34 +226,31 @@
   <!-- 4. HALAMAN ADMIN -->
   <section id="view-admin" class="app-shell hidden">
     <header class="topbar">
-      <div class="topbar-left">
-        <div>
-          <div id="admin-event-title" class="event-name">Market Day</div>
-          <div class="topbar-meta">
-            <span class="badge badge-dark">Admin</span>
-            <span id="admin-last-refresh" class="summary-inline">Belum diperbarui</span>
-          </div>
+      <div class="topbar-inner">
+        <div class="topbar-title-group">
+          <h1 class="page-title">Admin</h1>
+          <span id="admin-event-title" class="event-tag">Market Day</span>
+        </div>
+        <div class="topbar-stats">
+          <span id="admin-last-refresh" class="stat-item">Siap</span>
+          <button type="button" id="admin-refresh-btn" class="btn btn-outline btn-sm">
+            <span class="btn-text">Refresh</span>
+            <span class="spinner hidden" aria-hidden="true"></span>
+          </button>
+          <button type="button" id="admin-logout-btn" class="btn btn-outline btn-sm">Keluar</button>
         </div>
       </div>
-      <div class="topbar-right">
-        <button type="button" id="admin-refresh-btn" class="btn btn-primary btn-sm">
-          <span class="btn-text">Refresh</span>
-          <span class="spinner hidden" aria-hidden="true"></span>
-        </button>
-        <button type="button" id="admin-logout-btn" class="btn btn-outline btn-sm">Logout</button>
-      </div>
+      <nav class="tab-bar" id="admin-tab-bar" aria-label="Menu admin">
+        <button type="button" class="tab-btn active" data-admin-tab="rekap">Rekap</button>
+        <button type="button" class="tab-btn" data-admin-tab="transaksi">Transaksi</button>
+        <button type="button" class="tab-btn" data-admin-tab="master">Tenant &amp; Produk</button>
+        <span class="tab-indicator" aria-hidden="true"></span>
+      </nav>
     </header>
 
-    <nav class="tab-bar" id="admin-tab-bar" aria-label="Menu admin">
-      <button type="button" class="tab-btn active" data-admin-tab="rekap">Rekap</button>
-      <button type="button" class="tab-btn" data-admin-tab="transaksi">Transaksi</button>
-      <button type="button" class="tab-btn" data-admin-tab="master">Tenant &amp; Produk</button>
-      <span class="tab-indicator" aria-hidden="true"></span>
-    </nav>
-
-    <div id="admin-tab-rekap" class="container tab-panel"></div>
-    <div id="admin-tab-transaksi" class="container tab-panel hidden"></div>
-    <div id="admin-tab-master" class="container tab-panel hidden"></div>
+    <div id="admin-tab-rekap" class="container"></div>
+    <div id="admin-tab-transaksi" class="container hidden"></div>
+    <div id="admin-tab-master" class="container hidden"></div>
   </section>
 
   <script src="js/config.js"></script>

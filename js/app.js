@@ -1,5 +1,5 @@
 /**
- * Logika utama aplikasi, manajemen sesi, router tampilan, modal, toast, dan antrean master.
+ * Logika utama aplikasi, manajemen sesi, modal, toast, dan antrean master.
  * Catatan penyimpanan:
  * - Token Kasir (ikhwan/akhwat) disimpan di sessionStorage saja.
  * - Token Admin disimpan hanya di variabel memori (hilang saat refresh).
@@ -12,9 +12,6 @@ const rupiahFormatter = new Intl.NumberFormat("id-ID");
 let adminMemoryToken = "";
 let currentUserRole = "";
 
-/**
- * Format bilangan bulat menjadi format Rupiah Indonesia.
- */
 function formatRupiah(angka) {
   const num = Math.round(Number(angka) || 0);
   if (num < 0) {
@@ -23,9 +20,10 @@ function formatRupiah(angka) {
   return "Rp " + rupiahFormatter.format(num);
 }
 
-/**
- * Mencegah XSS dengan meng-escape karakter HTML khusus.
- */
+function formatRibuan(angka) {
+  return rupiahFormatter.format(Math.max(0, Math.round(Number(angka) || 0)));
+}
+
 function escapeHtml(str) {
   return String(str === null || str === undefined ? "" : str)
     .replace(/&/g, "&amp;")
@@ -36,29 +34,16 @@ function escapeHtml(str) {
 }
 
 // ============================================================================
-// TOAST KARTU TERANG + PROGRESS BAR + PAUSE ON HOVER + TOMBOL AKSI
+// TOAST (kartu terang dengan garis warna di kiri, maks 3 tumpukan)
 // ============================================================================
 
-const TOAST_ICONS = {
-  success: "&#10003;",
-  error: "&#10005;",
-  warning: "!",
-  info: "i"
-};
-
 const TOAST_DEFAULT_DURATION = {
-  success: 2200,
+  success: 2000,
   info: 3000,
   warning: 3500,
   error: 5000
 };
 
-/**
- * Menampilkan toast kartu terang.
- * @param {string} message
- * @param {"info"|"success"|"warning"|"error"} type
- * @param {number|object} optionsOrDuration
- */
 function showToast(message, type = "info", optionsOrDuration = {}) {
   const container = document.getElementById("toast-container");
   if (!container) return null;
@@ -74,7 +59,6 @@ function showToast(message, type = "info", optionsOrDuration = {}) {
 
   container.setAttribute("aria-live", type === "error" ? "assertive" : "polite");
 
-  // Gabungkan pesan yang sama persis jika berurutan dan tidak punya callback khusus yang berbeda
   const lastToast = container.lastElementChild;
   if (lastToast && lastToast.dataset.dedupeKey === dedupeKey && !onAction) {
     if (typeof lastToast._resetTimer === "function") {
@@ -83,7 +67,6 @@ function showToast(message, type = "info", optionsOrDuration = {}) {
     return lastToast;
   }
 
-  // Batas maksimal 3 toast tertumpuk: hapus yang paling lama
   while (container.children.length >= 3) {
     const oldest = container.firstElementChild;
     if (oldest && typeof oldest._dismiss === "function") {
@@ -98,16 +81,9 @@ function showToast(message, type = "info", optionsOrDuration = {}) {
   toast.dataset.dedupeKey = dedupeKey;
   toast.setAttribute("role", type === "error" ? "alert" : "status");
 
-  const iconEl = document.createElement("span");
-  iconEl.className = "toast-icon";
-  iconEl.setAttribute("aria-hidden", "true");
-  iconEl.innerHTML = TOAST_ICONS[type] || TOAST_ICONS.info;
-
   const msgEl = document.createElement("span");
   msgEl.className = "toast-msg";
   msgEl.textContent = message;
-
-  toast.appendChild(iconEl);
   toast.appendChild(msgEl);
 
   if (actionLabel && onAction) {
@@ -130,41 +106,27 @@ function showToast(message, type = "info", optionsOrDuration = {}) {
   closeBtn.addEventListener("click", () => dismiss(false));
   toast.appendChild(closeBtn);
 
-  const progressEl = document.createElement("div");
-  progressEl.className = "toast-progress";
-  toast.appendChild(progressEl);
-
   let timerId = null;
   let remaining = duration;
   let startedAt = Date.now();
   let dismissed = false;
 
-  function startProgress(ms) {
+  function startTimer(ms) {
     remaining = ms;
     startedAt = Date.now();
     clearTimeout(timerId);
-    progressEl.style.transition = "none";
-    progressEl.style.transform = `scaleX(${Math.max(0, Math.min(1, ms / duration))})`;
-    // Paksa reflow agar transisi berikutnya berjalan mulus
-    void progressEl.offsetWidth;
-    progressEl.style.transition = `transform ${ms}ms linear`;
-    progressEl.style.transform = "scaleX(0)";
     timerId = setTimeout(() => dismiss(false), ms);
   }
 
-  function pauseProgress() {
+  function pauseTimer() {
     if (dismissed) return;
     clearTimeout(timerId);
-    const elapsed = Date.now() - startedAt;
-    remaining = Math.max(0, remaining - elapsed);
-    const ratio = Math.max(0, Math.min(1, remaining / duration));
-    progressEl.style.transition = "none";
-    progressEl.style.transform = `scaleX(${ratio})`;
+    remaining = Math.max(0, remaining - (Date.now() - startedAt));
   }
 
-  function resumeProgress() {
+  function resumeTimer() {
     if (dismissed) return;
-    startProgress(Math.max(200, remaining));
+    startTimer(Math.max(250, remaining));
   }
 
   function dismiss(immediate) {
@@ -177,30 +139,28 @@ function showToast(message, type = "info", optionsOrDuration = {}) {
     }
     toast.classList.remove("toast-visible");
     toast.classList.add("toast-leaving");
-    setTimeout(() => {
-      toast.remove();
-    }, 180);
+    setTimeout(() => toast.remove(), 180);
   }
 
   toast._dismiss = dismiss;
-  toast._resetTimer = (newDur) => startProgress(newDur || duration);
+  toast._resetTimer = (newDur) => startTimer(newDur || duration);
 
-  toast.addEventListener("mouseenter", pauseProgress);
-  toast.addEventListener("mouseleave", resumeProgress);
-  toast.addEventListener("pointerdown", pauseProgress);
-  toast.addEventListener("pointerup", resumeProgress);
+  toast.addEventListener("mouseenter", pauseTimer);
+  toast.addEventListener("mouseleave", resumeTimer);
+  toast.addEventListener("pointerdown", pauseTimer);
+  toast.addEventListener("pointerup", resumeTimer);
 
   container.appendChild(toast);
   requestAnimationFrame(() => {
     toast.classList.add("toast-visible");
-    startProgress(duration);
+    startTimer(duration);
   });
 
   return toast;
 }
 
 // ============================================================================
-// TOMBOL LOADING (PERTAHANKAN LEBAR)
+// TOMBOL LOADING (pertahankan lebar tombol)
 // ============================================================================
 
 function setButtonLoading(btn, isLoading, loadingText = "") {
@@ -212,9 +172,7 @@ function setButtonLoading(btn, isLoading, loadingText = "") {
       btn.dataset.origText = textEl.textContent;
     }
     const width = btn.offsetWidth;
-    if (width > 0) {
-      btn.style.minWidth = `${width}px`;
-    }
+    if (width > 0) btn.style.minWidth = `${width}px`;
     btn.classList.add("is-loading");
     btn.disabled = true;
     if (spinner) spinner.classList.remove("hidden");
@@ -231,7 +189,7 @@ function setButtonLoading(btn, isLoading, loadingText = "") {
 }
 
 // ============================================================================
-// MODAL UNIVERSAL (.open, BOTTOM SHEET HP, FOCUS TRAP, ESC, ENTER SUBMIT)
+// MODAL UNIVERSAL (ESC, KLIK LUAR, FOKUS OTOMATIS, ENTER KIRIM FORM)
 // ============================================================================
 
 let modalTriggerEl = null;
@@ -281,13 +239,12 @@ function openModal({ title, bodyHtml, footerButtons = [] }) {
         closeModal();
       }
     });
-    if (btnCfg.isPrimary || (!primaryBtn && /btn-(primary|danger|success)/.test(btn.className))) {
+    if (btnCfg.isPrimary || (!primaryBtn && /btn-(primary|danger|bayar)/.test(btn.className))) {
       primaryBtn = btn;
     }
     footerEl.appendChild(btn);
   });
 
-  // Tekan Enter di input satu baris untuk submit tombol aksi utama
   bodyEl.querySelectorAll("input").forEach((inp) => {
     inp.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && primaryBtn && !primaryBtn.disabled) {
@@ -302,7 +259,9 @@ function openModal({ title, bodyHtml, footerButtons = [] }) {
 
   requestAnimationFrame(() => {
     backdrop.classList.add("open");
-    const firstInput = bodyEl.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled])");
+    const firstInput = bodyEl.querySelector(
+      "input:not([disabled]), select:not([disabled]), textarea:not([disabled])"
+    );
     if (firstInput) {
       firstInput.focus();
     } else if (primaryBtn) {
@@ -335,8 +294,7 @@ function closeModal(force = false) {
 
   let finished = false;
   const onEnd = (e) => {
-    if (e.target !== backdrop) return;
-    if (finished) return;
+    if (e.target !== backdrop || finished) return;
     finished = true;
     backdrop.removeEventListener("transitionend", onEnd);
     clearTimeout(modalCloseTimer);
@@ -349,33 +307,26 @@ function closeModal(force = false) {
     finished = true;
     backdrop.removeEventListener("transitionend", onEnd);
     restoreFocus();
-  }, 240);
+  }, 220);
 }
 
 // ============================================================================
-// ROUTER TAMPILAN & INDIKATOR TAB GESER
+// ROUTER TAMPILAN & INDIKATOR TAB
 // ============================================================================
+
+function setStationTheme(role) {
+  const stasiun = role === "ikhwan" || role === "akhwat" ? role : "admin";
+  document.body.setAttribute("data-stasiun", stasiun);
+}
 
 function showView(viewId) {
   const views = ["view-login", "view-skeleton", "view-kasir", "view-admin"];
   views.forEach((id) => {
     const el = document.getElementById(id);
-    if (!el) return;
-    if (id === viewId) {
-      el.classList.remove("hidden");
-      el.classList.remove("view-enter");
-      void el.offsetWidth;
-      el.classList.add("view-enter");
-    } else {
-      el.classList.add("hidden");
-      el.classList.remove("view-enter");
-    }
+    if (el) el.classList.toggle("hidden", id !== viewId);
   });
 }
 
-/**
- * Menggeser garis bawah tab menggunakan transform secara halus.
- */
 function updateTabIndicator(tabBarEl) {
   if (!tabBarEl) return;
   const activeBtn = tabBarEl.querySelector(".tab-btn.active");
@@ -395,8 +346,8 @@ function updateTabIndicator(tabBarEl) {
 const MasterSync = (() => {
   const queue = [];
   let isProcessing = false;
-  const tempIdMap = new Map(); // tmp_xxx -> real ID dari server
-  const pendingUndoDeletes = new Map(); // deleteKey -> { timerId, onUndo }
+  const tempIdMap = new Map();
+  const pendingUndoDeletes = new Map();
 
   function resolveId(id) {
     let cur = String(id || "");
@@ -420,29 +371,22 @@ const MasterSync = (() => {
     pendingUndoDeletes.clear();
   }
 
-  /**
-   * Menjadwalkan penghapusan dengan jendela Urungkan 5 detik.
-   */
   function scheduleUndoDelete({ key, message, onOptimisticRemove, onUndo, onCommit }) {
     if (typeof onOptimisticRemove === "function") {
       onOptimisticRemove();
     }
 
     const existing = pendingUndoDeletes.get(key);
-    if (existing) {
-      clearTimeout(existing.timerId);
-    }
+    if (existing) clearTimeout(existing.timerId);
 
     const timerId = setTimeout(() => {
       pendingUndoDeletes.delete(key);
-      if (typeof onCommit === "function") {
-        onCommit();
-      }
+      if (typeof onCommit === "function") onCommit();
     }, 5000);
 
     pendingUndoDeletes.set(key, { timerId, onUndo });
 
-    showToast(message, "info", {
+    showToast(message || "Dihapus", "info", {
       duration: 5000,
       actionLabel: "Urungkan",
       onAction: () => {
@@ -450,17 +394,12 @@ const MasterSync = (() => {
         if (!entry) return;
         clearTimeout(entry.timerId);
         pendingUndoDeletes.delete(key);
-        if (typeof entry.onUndo === "function") {
-          entry.onUndo();
-        }
-        showToast("Penghapusan dibatalkan.", "info", { duration: 2200 });
+        if (typeof entry.onUndo === "function") entry.onUndo();
+        showToast("Penghapusan dibatalkan", "info", { duration: 2000 });
       }
     });
   }
 
-  /**
-   * Memasukkan mutasi master ke antrean berurutan di latar belakang.
-   */
   function enqueue(job) {
     queue.push(job);
     processNext();
@@ -474,7 +413,6 @@ const MasterSync = (() => {
       const job = queue.shift();
       const payload = Object.assign({}, job.payload || {});
 
-      // Ganti ID sementara jika item/parent baru saja mendapatkan ID asli dari antrean sebelumnya
       if (payload.id && payload.id.indexOf("tmp_") === 0) {
         payload.id = resolveId(payload.id);
       }
@@ -489,62 +427,45 @@ const MasterSync = (() => {
             (res && res.tenant && res.tenant.id) ||
             (res && res.product && res.product.id) ||
             "";
-          if (realId) {
-            tempIdMap.set(job.tempId, realId);
-          }
+          if (realId) tempIdMap.set(job.tempId, realId);
         }
-        if (typeof job.onSuccess === "function") {
-          job.onSuccess(res, job.tempId);
-        }
+        if (typeof job.onSuccess === "function") job.onSuccess(res, job.tempId);
       } catch (err) {
-        if (typeof job.onRollback === "function") {
-          job.onRollback();
-        }
-        showToast(err.message || job.errorMessage || "Gagal menyinkronkan perubahan ke server.", "error", {
-          duration: 5000,
-          actionLabel: "Coba lagi",
-          onAction: () => {
-            if (typeof job.onReapply === "function") {
-              job.onReapply();
+        if (typeof job.onRollback === "function") job.onRollback();
+        showToast(
+          err.message || job.errorMessage || "Gagal menyimpan. Periksa koneksi lalu coba lagi.",
+          "error",
+          {
+            duration: 5000,
+            actionLabel: "Coba lagi",
+            onAction: () => {
+              if (typeof job.onReapply === "function") job.onReapply();
+              enqueue(job);
             }
-            enqueue(job);
           }
-        });
+        );
       }
     }
 
     isProcessing = false;
   }
 
-  return {
-    enqueue,
-    scheduleUndoDelete,
-    resolveId,
-    hasPending,
-    reset
-  };
+  return { enqueue, scheduleUndoDelete, resolveId, hasPending, reset };
 })();
 
-const ICON_TRASH =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+// ============================================================================
+// KONFIRMASI HAPUS BERSAMA (KASIR & ADMIN)
+// ============================================================================
 
-const ICON_EDIT =
-  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
-
-/**
- * Modal konfirmasi hapus satu produk (berlaku untuk Kasir dan Admin).
- */
 function openDeleteProductConfirm({ product, onConfirm }) {
   openModal({
-    title: "Hapus Produk?",
-    bodyHtml: `
-      <p>Apakah Anda yakin ingin menghapus produk <strong>${escapeHtml(product.nama)}</strong>?</p>
-      <p class="text-muted" style="font-size:0.86rem;">Jika produk belum pernah dipesan, baris akan dihapus permanen. Jika sudah pernah ada transaksi, statusnya diubah menjadi <em>dihapus</em> agar data penjualan lama tetap utuh.</p>
-    `,
+    title: `Hapus ${product.nama}?`,
+    bodyHtml:
+      "<p>Produk hilang dari menu. Riwayat transaksi tetap tersimpan.</p>",
     footerButtons: [
       { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
       {
-        label: "Hapus Produk",
+        label: "Hapus",
         className: "btn btn-danger",
         isPrimary: true,
         onClick: () => {
@@ -556,20 +477,16 @@ function openDeleteProductConfirm({ product, onConfirm }) {
   });
 }
 
-/**
- * Modal pilihan hapus tenant (semua beserta produknya vs produknya saja).
- */
 function openDeleteTenantChoiceModal({ tenant, productCount, onChooseMode }) {
   openModal({
-    title: `Hapus Tenant "${tenant.nama}"?`,
+    title: `Hapus ${tenant.nama}?`,
     bodyHtml: `
-      <p>Tenant ini memiliki <strong>${productCount} produk</strong> aktif/nonaktif yang akan terdampak.</p>
-      <p class="text-muted" style="font-size:0.86rem;">Item yang belum pernah masuk transaksi akan dihapus permanen, sedangkan yang sudah pernah dipesan akan berstatus <em>dihapus</em>.</p>
+      <p>Ada <strong>${productCount} produk</strong> di dalam tenant ini yang terdampak.</p>
       <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
         <button type="button" id="del-mode-all-btn" class="btn btn-danger btn-block" style="justify-content:flex-start; text-align:left;">
           Hapus tenant beserta semua produknya (${productCount} produk)
         </button>
-        <button type="button" id="del-mode-prods-btn" class="btn btn-danger-soft btn-block" style="justify-content:flex-start; text-align:left;" ${
+        <button type="button" id="del-mode-prods-btn" class="btn btn-outline btn-block" style="justify-content:flex-start; text-align:left; color:var(--danger); border-color:#fecaca;" ${
           productCount === 0 ? "disabled" : ""
         }>
           Hapus semua produknya saja (tenant tetap ada)
@@ -596,7 +513,7 @@ function openDeleteTenantChoiceModal({ tenant, productCount, onChooseMode }) {
 }
 
 // ============================================================================
-// PING SERVER, PULIHKAN SESI, & LOGIN/LOGOUT
+// PING SERVER, LANJUTKAN SESI, & LOGIN/LOGOUT
 // ============================================================================
 
 async function triggerBackgroundPing() {
@@ -605,18 +522,19 @@ async function triggerBackgroundPing() {
     if (pingEl) pingEl.textContent = "Menunggu konfigurasi API_URL di js/config.js";
     return;
   }
-  if (pingEl) pingEl.textContent = "Membangunkan server Apps Script...";
+  if (pingEl) pingEl.textContent = "Menghubungkan ke server...";
   const res = await pingServer();
   if (pingEl) {
     pingEl.textContent = res && res.ok
-      ? "Koneksi server siap ✓"
-      : "Server belum merespons (tetap bisa mencoba login)";
+      ? "Server siap"
+      : "Server belum merespons, tetap dapat mencoba masuk";
   }
 }
 
 async function restoreSessionIfAny() {
   const savedKasirToken = sessionStorage.getItem(KASIR_TOKEN_STORAGE_KEY);
   if (!savedKasirToken) {
+    setStationTheme("admin");
     showView("view-login");
     triggerBackgroundPing();
     return;
@@ -629,17 +547,19 @@ async function restoreSessionIfAny() {
     const data = await api("bootstrap");
     if (data && (data.role === "ikhwan" || data.role === "akhwat")) {
       currentUserRole = data.role;
+      setStationTheme(data.role);
       KasirView.init(data);
       showView("view-kasir");
       requestAnimationFrame(() => updateTabIndicator(document.getElementById("kasir-tab-bar")));
     } else {
-      throw new Error("Peran sesi tidak valid untuk pemulihan otomatis.");
+      throw new Error("Sesi berakhir. Silakan masuk kembali.");
     }
   } catch (err) {
     sessionStorage.removeItem(KASIR_TOKEN_STORAGE_KEY);
     setAuthTokenProvider(() => "");
+    setStationTheme("admin");
     showView("view-login");
-    showToast(err.message || "Sesi berakhir. Silakan login kembali.", "warning");
+    showToast(err.message || "Sesi berakhir. Silakan masuk kembali.", "warning");
     triggerBackgroundPing();
   }
 }
@@ -652,13 +572,13 @@ async function performLogout(skipQueueCheck = false) {
 
   if (!skipQueueCheck && (hasTxPending || hasMasterPending)) {
     openModal({
-      title: "Masih Ada Perubahan Belum Terkirim",
+      title: "Perubahan belum terkirim",
       bodyHtml:
-        "<p>Masih ada transaksi atau perubahan data tenant/produk yang sedang dikirim, gagal, atau menunggu konfirmasi hapus di latar belakang.</p><p>Disarankan menunggu pengiriman selesai terlebih dahulu.</p>",
+        "<p>Masih ada pesanan atau perubahan tenant dan produk yang sedang dikirim atau menunggu waktu urungkan.</p>",
       footerButtons: [
-        { label: "Batal & Cek", className: "btn btn-primary", isPrimary: true, onClick: () => closeModal() },
+        { label: "Kembali", className: "btn btn-primary", isPrimary: true, onClick: () => closeModal() },
         {
-          label: "Tetap Logout",
+          label: "Tetap keluar",
           className: "btn btn-danger",
           onClick: () => {
             closeModal(true);
@@ -682,6 +602,7 @@ async function performLogout(skipQueueCheck = false) {
   MasterSync.reset();
   KasirView.reset();
   AdminView.reset();
+  setStationTheme("admin");
 
   const passInput = document.getElementById("login-password");
   if (passInput) passInput.value = "";
@@ -689,7 +610,7 @@ async function performLogout(skipQueueCheck = false) {
   if (errBox) errBox.classList.add("hidden");
 
   showView("view-login");
-  showToast("Berhasil logout.", "info");
+  showToast("Keluar dari sesi", "info");
   triggerBackgroundPing();
 }
 
@@ -720,15 +641,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const password = passInput ? passInput.value : "";
       if (!password) {
-        loginErr.textContent = "Masukkan password.";
+        loginErr.textContent = "Masukkan password terlebih dahulu.";
         loginErr.classList.remove("hidden");
         return;
       }
 
-      setButtonLoading(loginBtn, true, "Masuk...");
+      setButtonLoading(loginBtn, true, "Memeriksa...");
       try {
         const data = await api("login", { password });
         currentUserRole = data.role;
+        setStationTheme(data.role);
 
         if (data.role === "admin") {
           sessionStorage.removeItem(KASIR_TOKEN_STORAGE_KEY);
@@ -745,9 +667,8 @@ document.addEventListener("DOMContentLoaded", () => {
           showView("view-kasir");
           requestAnimationFrame(() => updateTabIndicator(document.getElementById("kasir-tab-bar")));
         }
-        showToast("Login berhasil.", "success");
       } catch (err) {
-        loginErr.textContent = err.message || "Gagal masuk. Periksa password Anda.";
+        loginErr.textContent = err.message || "Password tidak cocok. Periksa lalu coba lagi.";
         loginErr.classList.remove("hidden");
       } finally {
         setButtonLoading(loginBtn, false);
@@ -755,7 +676,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Modal close, ESC, backdrop click, dan focus trap
   const modalCloseBtn = document.getElementById("modal-close-btn");
   const modalBackdrop = document.getElementById("modal-backdrop");
   if (modalCloseBtn) modalCloseBtn.addEventListener("click", () => closeModal());
@@ -790,7 +710,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Update indikator tab saat ukuran layar berubah
   window.addEventListener("resize", () => {
     updateTabIndicator(document.getElementById("kasir-tab-bar"));
     updateTabIndicator(document.getElementById("admin-tab-bar"));
@@ -801,7 +720,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (kasirLogout) kasirLogout.addEventListener("click", () => performLogout(false));
   if (adminLogout) adminLogout.addEventListener("click", () => performLogout(false));
 
-  // Peringatan beforeunload jika masih ada transaksi atau perubahan master belum terkirim / masa Urungkan
   window.addEventListener("beforeunload", (e) => {
     const txPending =
       (currentUserRole === "ikhwan" || currentUserRole === "akhwat") &&

@@ -1,35 +1,50 @@
 /**
  * Modul Halaman Kasir (Kasir Ikhwan & Kasir Akhwat).
- * - Interaksi menu, keranjang, dan kembalian berjalan 100% di browser.
- * - Optimistic UI: klik Bayar langsung mereset form & menaikkan nomor pesanan.
- * - Pengiriman ke server berjalan berurutan (antrean satu per satu).
+ * - Kasir hanya melihat dan memesan dari tenant areanya sendiri.
+ * - Menu transaksi memakai event delegation + manipulasi DOM langsung (tanpa render ulang daftar saat tap).
+ * - Optimistic UI untuk transaksi (Bayar) dan kelola tenant/produk (simpan, edit, hapus + urungkan 5 detik).
  */
 
 const KasirView = (() => {
+  const QUICK_STEPS = [5000, 10000, 20000, 50000, 100000];
+  const SVG_CHECK_SM =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+
   let state = {
     role: "",
-    config: { nama_event: "Market Day", kasir_lihat_semua_tenant: "ya" },
+    config: { nama_event: "Market Day" },
     tenants: [],
     products: [],
-    cart: {}, // { [id_produk]: qty }
+    tenantMap: new Map(),
+    productMap: new Map(),
+    productBtnRefs: new Map(),
+    cartRowRefs: new Map(),
+    cart: {},
+    cartTotal: 0,
+    lastQuickTotal: -1,
+    paymentAmount: 0,
     orderCounter: 0,
     summary: { jumlahPesanan: 0, totalUang: 0 },
-    recentTransactions: [], // maks 10 ditampilkan
-    queue: [], // antrean item { no_pesanan, bayar, items }
+    recentTransactions: [],
+    queue: [],
     isSendingQueue: false,
     searchQuery: "",
+    searchTimer: null,
     activeTab: "transaksi",
     initializedEvents: false
   };
 
   function init(bootstrapData) {
     state.role = bootstrapData.role || "";
-    state.config = bootstrapData.config || { nama_event: "Market Day", kasir_lihat_semua_tenant: "ya" };
+    state.config = bootstrapData.config || { nama_event: "Market Day" };
     state.tenants = Array.isArray(bootstrapData.tenants) ? bootstrapData.tenants : [];
     state.products = Array.isArray(bootstrapData.products) ? bootstrapData.products : [];
     state.orderCounter = Number(bootstrapData.lastOrderNumber) || 0;
     state.summary = bootstrapData.cashierSummary || { jumlahPesanan: 0, totalUang: 0 };
     state.cart = {};
+    state.cartTotal = 0;
+    state.lastQuickTotal = -1;
+    state.paymentAmount = 0;
     state.queue = [];
     state.isSendingQueue = false;
     state.searchQuery = "";
@@ -43,6 +58,8 @@ const KasirView = (() => {
       errorMsg: ""
     }));
 
+    rebuildMasterMaps();
+
     if (!state.initializedEvents) {
       bindEvents();
       state.initializedEvents = true;
@@ -50,8 +67,7 @@ const KasirView = (() => {
 
     const searchInput = document.getElementById("kasir-search-input");
     if (searchInput) searchInput.value = "";
-    const payInput = document.getElementById("payment-input");
-    if (payInput) payInput.value = "";
+    resetPaymentInputUI();
 
     switchTab("transaksi");
     renderAll();
@@ -61,82 +77,140 @@ const KasirView = (() => {
     state.role = "";
     state.tenants = [];
     state.products = [];
+    state.tenantMap.clear();
+    state.productMap.clear();
+    state.productBtnRefs.clear();
+    state.cartRowRefs.clear();
     state.cart = {};
+    state.cartTotal = 0;
+    state.paymentAmount = 0;
     state.orderCounter = 0;
     state.summary = { jumlahPesanan: 0, totalUang: 0 };
     state.recentTransactions = [];
     state.queue = [];
     state.isSendingQueue = false;
+    clearTimeout(state.searchTimer);
   }
 
-  /**
-   * Dipakai oleh beforeunload dan logout untuk mengecek antrean yang belum aman.
-   */
   function hasPendingOrFailedQueue() {
     return state.recentTransactions.some(
       (tx) => tx.sendStatus === "mengirim" || tx.sendStatus === "gagal"
     );
   }
 
+  function rebuildMasterMaps() {
+    state.tenantMap = new Map();
+    state.tenants.forEach((t) => state.tenantMap.set(t.id, t));
+    state.productMap = new Map();
+    state.products.forEach((p) => state.productMap.set(p.id, p));
+  }
+
   function bindEvents() {
-    // Navigasi tab kasir
     document.querySelectorAll("[data-kasir-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         switchTab(btn.dataset.kasirTab);
       });
     });
 
-    // Pencarian menu
     const searchInput = document.getElementById("kasir-search-input");
     if (searchInput) {
       searchInput.addEventListener("input", (e) => {
-        state.searchQuery = e.target.value.trim().toLowerCase();
-        renderProductMenu();
+        const val = e.target.value.trim().toLowerCase();
+        clearTimeout(state.searchTimer);
+        state.searchTimer = setTimeout(() => {
+          state.searchQuery = val;
+          renderProductMenu();
+        }, 120);
       });
     }
 
-    // Kosongkan keranjang
+    const productListEl = document.getElementById("kasir-product-list");
+    if (productListEl) {
+      productListEl.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-add-prod]");
+        if (!btn) return;
+        tapProduct(btn.dataset.addProd);
+      });
+    }
+
+    const cartListEl = document.getElementById("cart-items-list");
+    if (cartListEl) {
+      cartListEl.addEventListener("click", (e) => {
+        const decBtn = e.target.closest("[data-cart-dec]");
+        if (decBtn) {
+          adjustCartQty(decBtn.dataset.cartDec, -1);
+          return;
+        }
+        const incBtn = e.target.closest("[data-cart-inc]");
+        if (incBtn) {
+          adjustCartQty(incBtn.dataset.cartInc, 1);
+        }
+      });
+    }
+
     const clearBtn = document.getElementById("cart-clear-btn");
     if (clearBtn) {
       clearBtn.addEventListener("click", () => {
         if (Object.keys(state.cart).length === 0) return;
-        state.cart = {};
-        const payInput = document.getElementById("payment-input");
-        if (payInput) payInput.value = "";
-        renderProductMenu();
-        renderCart();
+        clearCartAndPayment();
       });
     }
 
-    // Input uang diterima
     const payInput = document.getElementById("payment-input");
+    const payClearBtn = document.getElementById("payment-clear-btn");
     if (payInput) {
-      payInput.addEventListener("input", updatePaymentFeedback);
+      payInput.addEventListener("input", handlePaymentTextInput);
+      payInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          const payBtn = document.getElementById("pay-submit-btn");
+          if (payBtn && !payBtn.disabled) {
+            e.preventDefault();
+            handlePayClick();
+          }
+        }
+      });
+    }
+    if (payClearBtn) {
+      payClearBtn.addEventListener("click", () => {
+        resetPaymentInputUI();
+        updatePaymentFeedback();
+        if (payInput) payInput.focus();
+      });
     }
 
-    // Tombol nominal cepat
-    document.querySelectorAll("[data-cash]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const total = calculateCartTotal();
-        const val = btn.dataset.cash;
-        const input = document.getElementById("payment-input");
-        if (!input) return;
-        if (val === "exact") {
-          input.value = total > 0 ? String(total) : "";
-        } else {
-          input.value = val;
-        }
-        updatePaymentFeedback();
+    const quickGrid = document.getElementById("quick-cash-grid");
+    if (quickGrid) {
+      quickGrid.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-cash-val]");
+        if (!btn || btn.disabled) return;
+        const val = parseInt(btn.dataset.cashVal, 10);
+        if (!isFinite(val) || val < 0) return;
+        setPaymentAmount(val);
       });
-    });
+    }
 
-    // Tombol Bayar
     const payBtn = document.getElementById("pay-submit-btn");
     if (payBtn) {
       payBtn.addEventListener("click", handlePayClick);
     }
 
-    // Bilah cepat mobile untuk gulir ke keranjang
+    const recentList = document.getElementById("recent-orders-list");
+    if (recentList) {
+      recentList.addEventListener("click", (e) => {
+        const summaryBtn = e.target.closest("[data-view-summary]");
+        if (summaryBtn) {
+          const tx = state.recentTransactions.find((t) => t.no_pesanan === summaryBtn.dataset.viewSummary);
+          if (tx) openOrderSummaryModal(tx);
+          return;
+        }
+        const retryBtn = e.target.closest("[data-retry-tx]");
+        if (retryBtn) {
+          retryTransaction(retryBtn.dataset.retryTx);
+        }
+      });
+    }
+
+    // Di HP, tombol Bayar pada bilah bawah menggulir ke nota
     const mobileJump = document.getElementById("mobile-jump-cart-btn");
     if (mobileJump) {
       mobileJump.addEventListener("click", () => {
@@ -156,9 +230,16 @@ const KasirView = (() => {
     if (txTab) txTab.classList.toggle("hidden", tabName !== "transaksi");
     if (manageTab) manageTab.classList.toggle("hidden", tabName !== "kelola");
 
+    const mobileBar = document.getElementById("mobile-cart-bar");
+    if (mobileBar) {
+      mobileBar.classList.toggle("hidden", tabName !== "transaksi");
+    }
+
     if (tabName === "kelola") {
       renderManageTab();
     }
+
+    requestAnimationFrame(() => updateTabIndicator(document.getElementById("kasir-tab-bar")));
   }
 
   function getNextOrderCode(num) {
@@ -169,7 +250,7 @@ const KasirView = (() => {
   function renderAll() {
     renderHeaderAndStats();
     renderProductMenu();
-    renderCart();
+    renderCartFull();
     renderRecentOrders();
     if (state.activeTab === "kelola") {
       renderManageTab();
@@ -177,43 +258,36 @@ const KasirView = (() => {
   }
 
   function renderHeaderAndStats() {
+    const roleTitleEl = document.getElementById("kasir-role-title");
     const eventEl = document.getElementById("kasir-event-title");
-    const roleBadge = document.getElementById("kasir-role-badge");
-    const summaryInline = document.getElementById("kasir-summary-badge");
     const nextOrderEl = document.getElementById("kasir-next-order");
     const totalOrdersEl = document.getElementById("kasir-total-orders");
     const totalCashEl = document.getElementById("kasir-total-cash");
 
     const roleLabel = state.role === "ikhwan" ? "Kasir Ikhwan" : "Kasir Akhwat";
+    if (roleTitleEl) roleTitleEl.textContent = roleLabel;
     if (eventEl) eventEl.textContent = state.config.nama_event || "Market Day";
-    if (roleBadge) roleBadge.textContent = roleLabel;
-    if (summaryInline) {
-      summaryInline.textContent = `${state.summary.jumlahPesanan} pesanan • ${formatRupiah(
-        state.summary.totalUang
-      )}`;
-    }
     if (nextOrderEl) nextOrderEl.textContent = getNextOrderCode(state.orderCounter + 1);
     if (totalOrdersEl) totalOrdersEl.textContent = String(state.summary.jumlahPesanan);
     if (totalCashEl) totalCashEl.textContent = formatRupiah(state.summary.totalUang);
   }
 
-  function getVisibleActiveTenants() {
-    const lihatSemua =
-      String(state.config.kasir_lihat_semua_tenant || "ya").toLowerCase() === "ya";
-    return state.tenants.filter((t) => {
-      if (t.status !== "aktif") return false;
-      return lihatSemua ? true : t.area === state.role;
-    });
+  function getOwnConfirmedTenants() {
+    return state.tenants.filter(
+      (t) => t.area === state.role && !t.id.startsWith("tmp_")
+    );
   }
 
   function renderProductMenu() {
     const container = document.getElementById("kasir-product-list");
     if (!container) return;
 
-    const visibleTenants = getVisibleActiveTenants();
+    state.productBtnRefs.clear();
+    const visibleTenants = getOwnConfirmedTenants();
+
     if (visibleTenants.length === 0) {
       container.innerHTML =
-        '<div class="card"><p class="empty-state">Belum ada tenant aktif yang tersedia. Tambahkan di tab "Kelola Tenant &amp; Produk".</p></div>';
+        '<p class="empty-state">Belum ada tenant di area ini. Buka tab Kelola Tenant &amp; Produk untuk menambahkan.</p>';
       return;
     }
 
@@ -224,7 +298,9 @@ const KasirView = (() => {
     visibleTenants.forEach((tenant) => {
       const tenantMatches = q && tenant.nama.toLowerCase().includes(q);
       const activeProducts = state.products.filter((p) => {
-        if (p.id_tenant !== tenant.id || p.status !== "aktif") return false;
+        if (p.id_tenant !== tenant.id || p.id.startsWith("tmp_")) {
+          return false;
+        }
         if (!q || tenantMatches) return true;
         return p.nama.toLowerCase().includes(q);
       });
@@ -232,13 +308,9 @@ const KasirView = (() => {
       if (activeProducts.length === 0) return;
       matchCount += activeProducts.length;
 
-      const areaLabel = tenant.area === "ikhwan" ? "Ikhwan" : "Akhwat";
       html += `
         <div class="tenant-group">
-          <div class="tenant-group-header">
-            <h3 class="tenant-group-title">${escapeHtml(tenant.nama)}</h3>
-            <span class="badge ${tenant.area === "ikhwan" ? "badge-primary" : "badge-success"}">${areaLabel}</span>
-          </div>
+          <h2 class="tenant-group-title">${escapeHtml(tenant.nama)}</h2>
           <div class="product-grid">
             ${activeProducts
               .map((prod) => {
@@ -247,7 +319,7 @@ const KasirView = (() => {
                   <button type="button" class="product-btn ${qty > 0 ? "in-cart" : ""}" data-add-prod="${escapeHtml(
                   prod.id
                 )}">
-                    ${qty > 0 ? `<span class="product-qty-badge">${qty}</span>` : ""}
+                    <span class="product-qty-badge">${qty > 0 ? qty : ""}</span>
                     <span class="product-name">${escapeHtml(prod.nama)}</span>
                     <span class="product-price">${formatRupiah(prod.harga)}</span>
                   </button>
@@ -260,42 +332,189 @@ const KasirView = (() => {
     });
 
     if (matchCount === 0) {
-      container.innerHTML =
-        '<div class="card"><p class="empty-state">Tidak ada produk yang cocok dengan pencarian Anda.</p></div>';
+      container.innerHTML = '<p class="empty-state">Tidak ada produk yang cocok dengan pencarian.</p>';
       return;
     }
 
     container.innerHTML = html;
+
     container.querySelectorAll("[data-add-prod]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        addToCart(btn.dataset.addProd, 1);
-      });
+      const badgeEl = btn.querySelector(".product-qty-badge");
+      state.productBtnRefs.set(btn.dataset.addProd, { btn, badgeEl });
     });
   }
 
-  function addToCart(productId, delta) {
-    const current = state.cart[productId] || 0;
-    const next = current + delta;
-    if (next <= 0) {
+  // ==========================================================================
+  // MANIPULASI DOM LANGSUNG SAAT TAP PRODUK & STEPPER NOTA
+  // ==========================================================================
+
+  function tapProduct(productId) {
+    adjustCartQty(productId, 1, true);
+  }
+
+  function adjustCartQty(productId, delta, fromProductTap = false) {
+    const prod = state.productMap.get(productId);
+    if (!prod || prod.id.startsWith("tmp_")) return;
+
+    const prevQty = state.cart[productId] || 0;
+    const nextQty = prevQty + delta;
+
+    if (nextQty <= 0) {
       delete state.cart[productId];
     } else {
-      state.cart[productId] = next;
+      state.cart[productId] = nextQty;
     }
-    renderProductMenu();
-    renderCart();
+
+    updateProductButtonDOM(productId, nextQty, fromProductTap || delta > 0);
+    updateCartRowDOM(prod, nextQty);
+    updateTotalsAndPaymentUI();
+  }
+
+  function updateProductButtonDOM(productId, qty, shouldPop) {
+    const ref = state.productBtnRefs.get(productId);
+    if (!ref) return;
+    if (qty > 0) {
+      ref.btn.classList.add("in-cart");
+      ref.badgeEl.textContent = String(qty);
+      if (shouldPop) {
+        ref.badgeEl.classList.remove("pop");
+        void ref.badgeEl.offsetWidth;
+        ref.badgeEl.classList.add("pop");
+      }
+    } else {
+      ref.btn.classList.remove("in-cart");
+      ref.badgeEl.textContent = "";
+      ref.badgeEl.classList.remove("pop");
+    }
+  }
+
+  function updateCartRowDOM(prod, nextQty) {
+    const listEl = document.getElementById("cart-items-list");
+    if (!listEl) return;
+
+    if (nextQty <= 0) {
+      const rowRef = state.cartRowRefs.get(prod.id);
+      if (rowRef) {
+        state.cartRowRefs.delete(prod.id);
+        const tenantBlock = rowRef.rowEl.closest(".nota-tenant-block");
+        rowRef.rowEl.remove();
+        if (tenantBlock) {
+          if (tenantBlock.querySelectorAll(".cart-item-line").length === 0) {
+            tenantBlock.remove();
+          } else {
+            updateTenantBlockSubtotalDOM(tenantBlock);
+          }
+        }
+      }
+      if (Object.keys(state.cart).length === 0) {
+        listEl.innerHTML = '<p class="empty-state">Ketuk produk untuk mengisi nota.</p>';
+      }
+      return;
+    }
+
+    const emptyP = listEl.querySelector(".empty-state");
+    if (emptyP) emptyP.remove();
+
+    let tenantBlock = listEl.querySelector(
+      `.nota-tenant-block[data-nota-tenant="${CSS.escape(prod.id_tenant)}"]`
+    );
+    if (!tenantBlock) {
+      const tenant = state.tenantMap.get(prod.id_tenant);
+      const tName = tenant ? tenant.nama : prod.id_tenant;
+      tenantBlock = document.createElement("div");
+      tenantBlock.className = "nota-tenant-block";
+      tenantBlock.dataset.notaTenant = prod.id_tenant;
+      tenantBlock.innerHTML = `
+        <div class="nota-tenant-head">
+          <span>${escapeHtml(tName)}</span>
+          <span class="tenant-subtotal-val">Rp 0</span>
+        </div>
+      `;
+      listEl.appendChild(tenantBlock);
+    }
+
+    let rowRef = state.cartRowRefs.get(prod.id);
+    if (!rowRef) {
+      const rowEl = document.createElement("div");
+      rowEl.className = "cart-item-line";
+      rowEl.innerHTML = `
+        <div class="cart-stepper">
+          <button type="button" class="qty-btn" data-cart-dec="${escapeHtml(prod.id)}" aria-label="Kurangi ${escapeHtml(prod.nama)}">-</button>
+          <span class="qty-num"></span>
+          <button type="button" class="qty-btn" data-cart-inc="${escapeHtml(prod.id)}" aria-label="Tambah ${escapeHtml(prod.nama)}">+</button>
+        </div>
+        <span class="cart-line-name" title="${escapeHtml(prod.nama)}">${escapeHtml(prod.nama)}</span>
+        <span class="cart-line-subtotal"></span>
+      `;
+      tenantBlock.appendChild(rowEl);
+      rowRef = {
+        rowEl,
+        qtyEl: rowEl.querySelector(".qty-num"),
+        subtotalEl: rowEl.querySelector(".cart-line-subtotal"),
+        tenantId: prod.id_tenant
+      };
+      state.cartRowRefs.set(prod.id, rowRef);
+    }
+
+    rowRef.qtyEl.textContent = String(nextQty);
+    rowRef.subtotalEl.textContent = formatRibuan((Number(prod.harga) || 0) * nextQty);
+    updateTenantBlockSubtotalDOM(tenantBlock);
+  }
+
+  function updateTenantBlockSubtotalDOM(tenantBlock) {
+    const tid = tenantBlock.dataset.notaTenant;
+    let sum = 0;
+    Object.keys(state.cart).forEach((pid) => {
+      const qty = state.cart[pid];
+      const p = state.productMap.get(pid);
+      if (p && p.id_tenant === tid && qty > 0) {
+        sum += (Number(p.harga) || 0) * qty;
+      }
+    });
+    const subEl = tenantBlock.querySelector(".tenant-subtotal-val");
+    if (subEl) subEl.textContent = formatRupiah(sum);
+  }
+
+  function renderCartFull() {
+    const listEl = document.getElementById("cart-items-list");
+    state.cartRowRefs.clear();
+    if (!listEl) return;
+
+    const items = getCartItemsDetailed();
+    if (items.length === 0) {
+      listEl.innerHTML = '<p class="empty-state">Ketuk produk untuk mengisi nota.</p>';
+      updateTotalsAndPaymentUI();
+      return;
+    }
+
+    listEl.innerHTML = "";
+    items.forEach((it) => {
+      const prod = state.productMap.get(it.id_produk);
+      if (prod) updateCartRowDOM(prod, it.qty);
+    });
+    updateTotalsAndPaymentUI();
+  }
+
+  function clearCartAndPayment() {
+    Object.keys(state.cart).forEach((pid) => {
+      delete state.cart[pid];
+      updateProductButtonDOM(pid, 0, false);
+    });
+    state.cartRowRefs.clear();
+    const listEl = document.getElementById("cart-items-list");
+    if (listEl) {
+      listEl.innerHTML = '<p class="empty-state">Ketuk produk untuk mengisi nota.</p>';
+    }
+    resetPaymentInputUI();
+    updateTotalsAndPaymentUI();
   }
 
   function getCartItemsDetailed() {
-    const prodMap = {};
-    state.products.forEach((p) => {
-      prodMap[p.id] = p;
-    });
-
     const items = [];
     Object.keys(state.cart).forEach((pid) => {
       const qty = state.cart[pid];
-      const prod = prodMap[pid];
-      if (prod && qty > 0) {
+      const prod = state.productMap.get(pid);
+      if (prod && qty > 0 && !prod.id.startsWith("tmp_")) {
         items.push({
           id_produk: prod.id,
           id_tenant: prod.id_tenant,
@@ -309,137 +528,201 @@ const KasirView = (() => {
     return items;
   }
 
-  function calculateCartTotal() {
-    return getCartItemsDetailed().reduce((sum, item) => sum + item.subtotal, 0);
-  }
+  function updateTotalsAndPaymentUI() {
+    let total = 0;
+    let totalQty = 0;
+    Object.keys(state.cart).forEach((pid) => {
+      const qty = state.cart[pid];
+      const prod = state.productMap.get(pid);
+      if (prod && qty > 0) {
+        total += (Number(prod.harga) || 0) * qty;
+        totalQty += qty;
+      }
+    });
 
-  function renderCart() {
-    const listEl = document.getElementById("cart-items-list");
+    state.cartTotal = total;
+
     const totalEl = document.getElementById("cart-total-display");
-    const mobileBar = document.getElementById("mobile-cart-bar");
-    const mobileCount = document.getElementById("mobile-cart-count");
-    const mobileTotal = document.getElementById("mobile-cart-total");
-
-    const items = getCartItemsDetailed();
-    const total = items.reduce((sum, it) => sum + it.subtotal, 0);
-    const totalQty = items.reduce((sum, it) => sum + it.qty, 0);
-
     if (totalEl) totalEl.textContent = formatRupiah(total);
 
-    if (mobileBar) {
-      if (totalQty > 0 && state.activeTab === "transaksi") {
-        mobileBar.classList.remove("hidden");
-        if (mobileCount) mobileCount.textContent = `${totalQty} item di keranjang`;
-        if (mobileTotal) mobileTotal.textContent = formatRupiah(total);
-      } else {
-        mobileBar.classList.add("hidden");
-      }
+    const mobileCount = document.getElementById("mobile-cart-count");
+    const mobileTotal = document.getElementById("mobile-cart-total");
+    if (mobileCount) mobileCount.textContent = `${totalQty} item`;
+    if (mobileTotal) mobileTotal.textContent = formatRupiah(total);
+
+    if (total !== state.lastQuickTotal) {
+      state.lastQuickTotal = total;
+      renderQuickCashButtons(total);
     }
-
-    if (!listEl) return;
-    if (items.length === 0) {
-      listEl.innerHTML =
-        '<p class="empty-state">Ketuk produk di sebelah kiri untuk menambahkan ke pesanan.</p>';
-      updatePaymentFeedback();
-      return;
-    }
-
-    listEl.innerHTML = items
-      .map(
-        (item) => `
-        <div class="cart-item">
-          <div class="cart-item-info">
-            <div class="cart-item-name">${escapeHtml(item.nama_produk)}</div>
-            <div class="cart-item-sub">${formatRupiah(item.harga)} &times; ${item.qty} = <strong>${formatRupiah(
-          item.subtotal
-        )}</strong></div>
-          </div>
-          <div class="cart-item-actions">
-            <button type="button" class="qty-btn" data-cart-dec="${escapeHtml(item.id_produk)}" aria-label="Kurangi">-</button>
-            <span class="qty-num">${item.qty}</span>
-            <button type="button" class="qty-btn" data-cart-inc="${escapeHtml(item.id_produk)}" aria-label="Tambah">+</button>
-            <button type="button" class="btn-remove-item" data-cart-del="${escapeHtml(item.id_produk)}" aria-label="Hapus item">&times;</button>
-          </div>
-        </div>
-      `
-      )
-      .join("");
-
-    listEl.querySelectorAll("[data-cart-dec]").forEach((btn) => {
-      btn.addEventListener("click", () => addToCart(btn.dataset.cartDec, -1));
-    });
-    listEl.querySelectorAll("[data-cart-inc]").forEach((btn) => {
-      btn.addEventListener("click", () => addToCart(btn.dataset.cartInc, 1));
-    });
-    listEl.querySelectorAll("[data-cart-del]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        delete state.cart[btn.dataset.cartDel];
-        renderProductMenu();
-        renderCart();
-      });
-    });
 
     updatePaymentFeedback();
   }
 
-  function updatePaymentFeedback() {
+  // ==========================================================================
+  // INPUT UANG DITERIMA & TOMBOL CEPAT DINAMIS
+  // ==========================================================================
+
+  function handlePaymentTextInput(e) {
+    const input = e.target;
+    const raw = input.value;
+    const caret = input.selectionStart || 0;
+
+    let digitsBeforeCaret = 0;
+    for (let i = 0; i < caret; i++) {
+      if (/\d/.test(raw.charAt(i))) digitsBeforeCaret++;
+    }
+
+    const cleanDigits = raw.replace(/\D/g, "").slice(0, 9);
+    const amount = cleanDigits ? parseInt(cleanDigits, 10) : 0;
+    state.paymentAmount = amount;
+
+    const formatted = cleanDigits ? formatRibuan(amount) : "";
+    if (input.value !== formatted) {
+      input.value = formatted;
+      let newCaret = 0;
+      let seenDigits = 0;
+      while (newCaret < formatted.length && seenDigits < digitsBeforeCaret) {
+        if (/\d/.test(formatted.charAt(newCaret))) seenDigits++;
+        newCaret++;
+      }
+      input.setSelectionRange(newCaret, newCaret);
+    }
+
+    const clearBtn = document.getElementById("payment-clear-btn");
+    if (clearBtn) clearBtn.classList.toggle("hidden", !cleanDigits);
+
+    updatePaymentFeedback();
+  }
+
+  function setPaymentAmount(amount) {
+    const clean = Math.max(0, Math.min(999999999, Math.floor(Number(amount) || 0)));
+    state.paymentAmount = clean;
     const payInput = document.getElementById("payment-input");
-    const changeBox = document.getElementById("change-display");
-    const payBtn = document.getElementById("pay-submit-btn");
+    const clearBtn = document.getElementById("payment-clear-btn");
+    if (payInput) payInput.value = clean > 0 ? formatRibuan(clean) : "";
+    if (clearBtn) clearBtn.classList.toggle("hidden", clean <= 0);
+    updatePaymentFeedback();
+  }
 
-    const items = getCartItemsDetailed();
-    const total = items.reduce((sum, it) => sum + it.subtotal, 0);
-    const rawVal = payInput ? payInput.value.trim() : "";
-    const bayar = rawVal === "" ? 0 : Math.floor(Number(rawVal));
+  function resetPaymentInputUI() {
+    state.paymentAmount = 0;
+    const payInput = document.getElementById("payment-input");
+    const clearBtn = document.getElementById("payment-clear-btn");
+    if (payInput) payInput.value = "";
+    if (clearBtn) clearBtn.classList.add("hidden");
+  }
 
-    if (!changeBox || !payBtn) return;
+  function computeQuickCashOptions(total) {
+    if (total <= 0) return [];
+    const unique = new Set();
+    QUICK_STEPS.forEach((step) => {
+      const nextMultiple = (Math.floor(total / step) + 1) * step;
+      if (nextMultiple > total) {
+        unique.add(nextMultiple);
+      }
+    });
+    return Array.from(unique)
+      .sort((a, b) => a - b)
+      .slice(0, 4);
+  }
 
-    if (items.length === 0) {
-      changeBox.className = "change-box";
-      changeBox.innerHTML = "<span>Kembalian:</span><strong>Rp 0</strong>";
-      payBtn.disabled = true;
+  function renderQuickCashButtons(total) {
+    const grid = document.getElementById("quick-cash-grid");
+    if (!grid) return;
+
+    if (total <= 0) {
+      grid.innerHTML = `
+        <button type="button" class="btn-quick" disabled>Uang pas</button>
+        <button type="button" class="btn-quick" disabled>10.000</button>
+        <button type="button" class="btn-quick" disabled>20.000</button>
+        <button type="button" class="btn-quick" disabled>50.000</button>
+      `;
       return;
     }
 
-    if (rawVal === "" || !isFinite(bayar) || bayar < 0 || Number(rawVal) !== bayar) {
-      changeBox.className = "change-box kurang";
-      changeBox.innerHTML = `<span>Belum bayar:</span><strong>Kurang ${formatRupiah(total)}</strong>`;
+    const suggestions = computeQuickCashOptions(total);
+    let html = `<button type="button" class="btn-quick" data-cash-val="${total}">Uang pas</button>`;
+    suggestions.forEach((val) => {
+      html += `<button type="button" class="btn-quick" data-cash-val="${val}">${formatRibuan(val)}</button>`;
+    });
+    grid.innerHTML = html;
+  }
+
+  function updatePaymentFeedback() {
+    const changeBox = document.getElementById("change-display");
+    const changeLabel = document.getElementById("change-label");
+    const changeAmount = document.getElementById("change-amount");
+    const largeWarn = document.getElementById("large-change-warning");
+    const payBtn = document.getElementById("pay-submit-btn");
+    const payReason = document.getElementById("pay-reason");
+
+    if (!changeBox || !changeLabel || !changeAmount || !payBtn || !payReason) return;
+
+    const total = state.cartTotal;
+    const hasItems = Object.keys(state.cart).length > 0 && total >= 0;
+    const bayar = state.paymentAmount;
+    const payInput = document.getElementById("payment-input");
+    const hasTyped = payInput ? payInput.value.trim() !== "" : bayar > 0;
+
+    if (!hasItems) {
+      changeBox.className = "change-box";
+      changeLabel.textContent = "Kembalian";
+      changeAmount.textContent = "Rp 0";
+      if (largeWarn) largeWarn.classList.add("hidden");
       payBtn.disabled = true;
+      payBtn.textContent = "Bayar";
+      payReason.textContent = "Nota masih kosong";
+      return;
+    }
+
+    payBtn.textContent = `Bayar ${formatRupiah(total)}`;
+
+    if (!hasTyped) {
+      changeBox.className = "change-box kurang";
+      changeLabel.textContent = "Kurang";
+      changeAmount.textContent = formatRupiah(total);
+      if (largeWarn) largeWarn.classList.add("hidden");
+      payBtn.disabled = true;
+      payReason.textContent = "Masukkan nominal uang diterima";
       return;
     }
 
     const diff = bayar - total;
     if (diff < 0) {
+      const kurang = Math.abs(diff);
       changeBox.className = "change-box kurang";
-      changeBox.innerHTML = `<span>Status Bayar:</span><strong>Kurang ${formatRupiah(Math.abs(diff))}</strong>`;
+      changeLabel.textContent = "Kurang";
+      changeAmount.textContent = formatRupiah(kurang);
+      if (largeWarn) largeWarn.classList.add("hidden");
       payBtn.disabled = true;
+      payReason.textContent = `Uang diterima masih kurang ${formatRupiah(kurang)}`;
     } else {
-      changeBox.className = "change-box cukup";
-      changeBox.innerHTML = `<span>Kembalian:</span><strong>${formatRupiah(diff)}</strong>`;
+      changeBox.className = "change-box";
+      changeLabel.textContent = "Kembalian";
+      changeAmount.textContent = formatRupiah(diff);
+      if (largeWarn) {
+        largeWarn.classList.toggle("hidden", diff < 100000);
+      }
       payBtn.disabled = false;
+      payReason.textContent = "";
     }
   }
 
-  /**
-   * OPTIMISTIC UI:
-   * 1. Nonaktifkan tombol Bayar sejenak agar tidak double-klik.
-   * 2. Hitung nomor pesanan baru, simpan ke daftar Pesanan Terakhir status "Mengirim...".
-   * 3. Reset keranjang & input bayar langsung agar kasir siap layani pembeli berikutnya.
-   * 4. Masukkan ke antrean pengiriman sekuensial ke server.
-   */
+  // ==========================================================================
+  // BAYAR (OPTIMISTIC UI + ANTREAN SEKUENSIAL)
+  // ==========================================================================
+
   function handlePayClick() {
     const payBtn = document.getElementById("pay-submit-btn");
-    const payInput = document.getElementById("payment-input");
     if (!payBtn || payBtn.disabled) return;
 
     const items = getCartItemsDetailed();
     if (items.length === 0) return;
 
-    const total = items.reduce((sum, it) => sum + it.subtotal, 0);
-    const bayar = Math.floor(Number(payInput.value));
+    const total = state.cartTotal;
+    const bayar = state.paymentAmount;
     if (!isFinite(bayar) || bayar < total) return;
 
-    // Cegah double klik
     payBtn.disabled = true;
 
     state.orderCounter += 1;
@@ -469,21 +752,12 @@ const KasirView = (() => {
       state.recentTransactions = state.recentTransactions.slice(0, 10);
     }
 
-    // Reset layar kasir seketika (Optimistic UI)
-    state.cart = {};
-    if (payInput) payInput.value = "";
+    clearCartAndPayment();
     renderHeaderAndStats();
-    renderProductMenu();
-    renderCart();
     renderRecentOrders();
 
-    showToast(
-      `${noPesanan} dicatat! Kembalian: ${formatRupiah(kembalian)}`,
-      "success",
-      3000
-    );
+    showToast(`Pesanan ${noPesanan} dibayar`, "success");
 
-    // Masukkan ke antrean pengiriman berurutan
     state.queue.push({
       no_pesanan: noPesanan,
       bayar: bayar,
@@ -495,9 +769,6 @@ const KasirView = (() => {
     processQueue();
   }
 
-  /**
-   * Memproses antrean transaksi satu per satu secara berurutan.
-   */
   async function processQueue() {
     if (state.isSendingQueue || state.queue.length === 0) {
       updateQueueBadge();
@@ -535,13 +806,18 @@ const KasirView = (() => {
       } catch (err) {
         if (txRef) {
           txRef.sendStatus = "gagal";
-          txRef.errorMsg = err.message || "Gagal mengirim ke server.";
+          txRef.errorMsg = err.message || "Gagal mengirim. Periksa koneksi lalu coba lagi.";
         }
-        showToast(
-          `Gagal kirim ${job.no_pesanan}: ${err.message || "Coba kirim ulang"}`,
-          "error",
-          4500
-        );
+        const errMsg = err.message || "";
+        if (errMsg.indexOf("Produk sudah dihapus") !== -1) {
+          showToast(errMsg, "error");
+          refreshMasterFromServer();
+        } else {
+          showToast(
+            `Pesanan ${job.no_pesanan} gagal dikirim. Periksa koneksi lalu kirim ulang.`,
+            "error"
+          );
+        }
       }
 
       renderRecentOrders();
@@ -552,12 +828,27 @@ const KasirView = (() => {
     updateQueueBadge();
   }
 
+  async function refreshMasterFromServer() {
+    try {
+      const data = await api("bootstrap");
+      if (data && Array.isArray(data.tenants) && Array.isArray(data.products)) {
+        state.tenants = data.tenants;
+        state.products = data.products;
+        rebuildMasterMaps();
+        Object.keys(state.cart).forEach((pid) => {
+          if (!state.productMap.has(pid)) delete state.cart[pid];
+        });
+        renderProductMenu();
+        renderCartFull();
+        if (state.activeTab === "kelola") renderManageTab();
+      }
+    } catch (ignore) {}
+  }
+
   function retryTransaction(noPesanan) {
     const tx = state.recentTransactions.find((t) => t.no_pesanan === noPesanan);
     if (!tx || tx.sendStatus === "mengirim") return;
-
-    const alreadyInQueue = state.queue.some((q) => q.no_pesanan === noPesanan);
-    if (alreadyInQueue) return;
+    if (state.queue.some((q) => q.no_pesanan === noPesanan)) return;
 
     tx.sendStatus = "mengirim";
     tx.errorMsg = "";
@@ -586,81 +877,46 @@ const KasirView = (() => {
     if (!listEl) return;
 
     if (state.recentTransactions.length === 0) {
-      listEl.innerHTML = '<p class="empty-state">Belum ada pesanan pada sesi ini.</p>';
+      listEl.innerHTML = '<p class="empty-state-inline">Belum ada pesanan pada sesi ini.</p>';
       return;
     }
 
     listEl.innerHTML = state.recentTransactions
       .map((tx) => {
-        let statusBadge = "";
+        let statusHtml = "";
         if (tx.sendStatus === "mengirim") {
-          statusBadge = '<span class="badge badge-warning">Mengirim...</span>';
+          statusHtml =
+            '<span class="tx-send-state"><span class="mini-spin" aria-hidden="true"></span><span>Mengirim</span></span>';
         } else if (tx.sendStatus === "gagal") {
-          statusBadge = '<span class="badge badge-danger">Gagal</span>';
+          statusHtml = `<button type="button" class="btn-text-action text-danger" style="min-height:36px; padding:2px 6px;" data-retry-tx="${escapeHtml(
+            tx.no_pesanan
+          )}">Kirim ulang</button>`;
         } else {
-          statusBadge = '<span class="badge badge-success">Terkirim &#10003;</span>';
+          statusHtml = `<span class="tx-send-state ok" title="Terkirim">${SVG_CHECK_SM}</span>`;
         }
 
-        const cancelledTag =
-          tx.status === "batal" ? ' <span class="badge badge-muted">Batal</span>' : "";
+        const batalNote =
+          tx.status === "batal" ? ' <span class="text-muted">(batal)</span>' : "";
 
         return `
-          <div class="recent-order-item">
-            <div class="recent-order-top">
-              <div>
-                <strong>${escapeHtml(tx.no_pesanan)}</strong>${cancelledTag}
-                <div class="text-muted" style="font-size:0.8rem">${escapeHtml(tx.waktu)} &bull; ${formatRupiah(
-          tx.total
-        )}</div>
-              </div>
-              <div>${statusBadge}</div>
-            </div>
-            ${
-              tx.sendStatus === "gagal" && tx.errorMsg
-                ? `<div class="text-danger" style="font-size:0.8rem">${escapeHtml(tx.errorMsg)}</div>`
-                : ""
-            }
-            <div class="recent-order-actions">
-              <button type="button" class="btn btn-outline btn-sm" data-view-summary="${escapeHtml(
+          <div class="recent-order-row">
+            <div class="recent-order-main">
+              <strong>${escapeHtml(tx.no_pesanan)}</strong>${batalNote}
+              <button type="button" class="btn-text-action" style="min-height:36px; padding:2px 6px; font-size:13px;" data-view-summary="${escapeHtml(
                 tx.no_pesanan
-              )}">
-                Lihat Ringkasan
-              </button>
-              ${
-                tx.sendStatus === "gagal"
-                  ? `<button type="button" class="btn btn-danger btn-sm" data-retry-tx="${escapeHtml(
-                      tx.no_pesanan
-                    )}">Kirim ulang</button>`
-                  : ""
-              }
+              )}">Ringkasan</button>
+            </div>
+            <div class="recent-order-right">
+              <span class="recent-tx-total">${formatRupiah(tx.total)}</span>
+              ${statusHtml}
             </div>
           </div>
         `;
       })
       .join("");
-
-    listEl.querySelectorAll("[data-view-summary]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tx = state.recentTransactions.find((t) => t.no_pesanan === btn.dataset.viewSummary);
-        if (tx) openOrderSummaryModal(tx);
-      });
-    });
-
-    listEl.querySelectorAll("[data-retry-tx]").forEach((btn) => {
-      btn.addEventListener("click", () => retryTransaction(btn.dataset.retryTx));
-    });
   }
 
-  /**
-   * Menampilkan ringkasan pesanan per tenant agar kasir mudah menyampaikan ke tenant.
-   */
   function openOrderSummaryModal(tx) {
-    const tenantNames = {};
-    state.tenants.forEach((t) => {
-      tenantNames[t.id] = t.nama;
-    });
-
-    // Kelompokkan item berdasarkan tenant
     const grouped = {};
     (tx.items || []).forEach((it) => {
       const tid = it.id_tenant || "LAINNYA";
@@ -670,7 +926,9 @@ const KasirView = (() => {
 
     let groupedHtml = "";
     Object.keys(grouped).forEach((tid) => {
-      const tName = tenantNames[tid] || tid;
+      const t = state.tenantMap.get(tid);
+      const firstItem = grouped[tid][0];
+      const tName = (firstItem && firstItem.nama_tenant) || (t ? t.nama : tid);
       const itemsHtml = grouped[tid]
         .map(
           (it) => `
@@ -692,8 +950,7 @@ const KasirView = (() => {
 
     const bodyHtml = `
       <div style="margin-bottom:12px;">
-        <div><strong>No. Pesanan:</strong> ${escapeHtml(tx.no_pesanan)}</div>
-        <div class="text-muted" style="font-size:0.85rem">Waktu: ${escapeHtml(tx.waktu)}</div>
+        <div class="text-muted" style="font-size:14px;">Waktu: ${escapeHtml(tx.waktu)}</div>
       </div>
       ${groupedHtml || '<p class="empty-state">Tidak ada rincian item.</p>'}
       <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:10px;">
@@ -704,244 +961,247 @@ const KasirView = (() => {
     `;
 
     openModal({
-      title: `Ringkasan Pesanan ${tx.no_pesanan}`,
+      title: `Ringkasan ${tx.no_pesanan}`,
       bodyHtml,
       footerButtons: [
-        {
-          label: "Cetak",
-          className: "btn btn-outline",
-          onClick: () => window.print()
-        },
-        {
-          label: "Tutup",
-          className: "btn btn-primary",
-          onClick: closeModal
-        }
+        { label: "Cetak", className: "btn btn-outline", onClick: () => window.print() },
+        { label: "Tutup", className: "btn btn-primary", isPrimary: true, onClick: () => closeModal() }
       ]
     });
   }
 
-  // ========================================================================
-  // TAB KELOLA TENANT & PRODUK (KHUSUS AREA KASIR SENDIRI, TANPA HAPUS)
-  // ========================================================================
+  // ==========================================================================
+  // KELOLA TENANT & PRODUK (DAFTAR BERTINGKAT SEDERHANA, OPTIMISTIC UI)
+  // ==========================================================================
 
   function renderManageTab() {
     const container = document.getElementById("kasir-manage-container");
     if (!container) return;
 
-    const areaLabel = state.role === "ikhwan" ? "Ikhwan" : "Akhwat";
-    const ownTenants = state.tenants.filter((t) => t.area === state.role);
-    const ownTenantIds = {};
-    ownTenants.forEach((t) => {
-      ownTenantIds[t.id] = t.nama;
-    });
-    const ownProducts = state.products.filter((p) => ownTenantIds[p.id_tenant]);
+    const ownTenants = state.tenants.filter(
+      (t) => t.area === state.role
+    );
+
+    if (ownTenants.length === 0) {
+      container.innerHTML = `
+        <div class="panel manage-panel">
+          <div class="manage-header-bar">
+            <h2 class="manage-header-title">Tenant dan produk</h2>
+            <button type="button" id="kasir-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah tenant</button>
+          </div>
+          <div class="empty-state-cta">
+            <p style="margin:0;">Belum ada tenant. Tambah tenant pertama untuk mulai.</p>
+            <button type="button" id="kasir-empty-add-tenant-btn" class="btn btn-primary">+ Tambah tenant</button>
+          </div>
+        </div>
+      `;
+      const addEmpty = document.getElementById("kasir-empty-add-tenant-btn");
+      const addTop = document.getElementById("kasir-add-tenant-btn");
+      if (addEmpty) addEmpty.addEventListener("click", () => openTenantFormModal(null));
+      if (addTop) addTop.addEventListener("click", () => openTenantFormModal(null));
+      return;
+    }
+
+    const listHtml = ownTenants
+      .map((tenant) => {
+        const isSavingTenant = tenant.id.startsWith("tmp_");
+        const tenantProducts = state.products.filter(
+          (p) => p.id_tenant === tenant.id
+        );
+
+        const prodRowsHtml = tenantProducts
+          .map((p) => {
+            const isSavingProd = p.id.startsWith("tmp_");
+            return `
+              <div class="manage-prod-row">
+                <div class="manage-prod-main">
+                  <span class="manage-prod-name">${escapeHtml(p.nama)}${
+              isSavingProd ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
+            }</span>
+                  <span class="manage-prod-price">${formatRupiah(p.harga)}</span>
+                </div>
+                <div class="manage-row-actions">
+                  <button type="button" class="btn-text-action" data-k-edit-prod="${escapeHtml(p.id)}">Edit</button>
+                  <button type="button" class="btn-text-action text-danger" data-k-del-prod="${escapeHtml(p.id)}">Hapus</button>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="manage-tenant-block">
+            <div class="manage-tenant-row">
+              <div class="manage-tenant-name-wrap">
+                <span class="manage-tenant-name">${escapeHtml(tenant.nama)}${
+          isSavingTenant ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
+        }</span>
+              </div>
+              <div class="manage-row-actions">
+                <button type="button" class="btn-text-action" data-k-edit-tenant="${escapeHtml(tenant.id)}">Edit</button>
+                <button type="button" class="btn-text-action text-danger" data-k-del-tenant="${escapeHtml(tenant.id)}">Hapus</button>
+              </div>
+            </div>
+            <div class="manage-prod-list">
+              ${prodRowsHtml}
+              <div class="manage-add-prod-row">
+                <button type="button" class="btn-text-action text-aksen" data-k-add-prod="${escapeHtml(
+                  tenant.id
+                )}">+ Tambah produk</button>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
 
     container.innerHTML = `
-      <div class="alert alert-info">
-        Anda login sebagai <strong>Kasir ${areaLabel}</strong>. Anda hanya dapat menambah, mengedit, dan menonaktifkan/mengaktifkan tenant serta produk untuk area <strong>${areaLabel}</strong>. Data tidak dihapus permanen agar riwayat transaksi tetap aman.
-      </div>
-
-      <div class="two-col-grid">
-        <div class="card">
-          <div class="card-header">
-            <h3>Tenant Area ${areaLabel}</h3>
-            <button type="button" id="kasir-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah Tenant</button>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Nama Tenant</th>
-                  <th>Status</th>
-                  <th class="text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${
-                  ownTenants.length === 0
-                    ? '<tr><td colspan="3" class="empty-state">Belum ada tenant di area ini.</td></tr>'
-                    : ownTenants
-                        .map(
-                          (t) => `
-                        <tr>
-                          <td><strong>${escapeHtml(t.nama)}</strong><div class="text-muted" style="font-size:0.78rem">${escapeHtml(t.id)}</div></td>
-                          <td><span class="badge ${t.status === "aktif" ? "badge-success" : "badge-muted"}">${escapeHtml(
-                            t.status
-                          )}</span></td>
-                          <td class="text-right">
-                            <div class="btn-group" style="justify-content:flex-end;">
-                              <button type="button" class="btn btn-outline btn-sm" data-k-edit-tenant="${escapeHtml(
-                                t.id
-                              )}">Edit</button>
-                              <button type="button" class="btn btn-outline btn-sm" data-k-toggle-tenant="${escapeHtml(
-                                t.id
-                              )}">${t.status === "aktif" ? "Nonaktifkan" : "Aktifkan"}</button>
-                            </div>
-                          </td>
-                        </tr>
-                      `
-                        )
-                        .join("")
-                }
-              </tbody>
-            </table>
-          </div>
+      <div class="panel manage-panel">
+        <div class="manage-header-bar">
+          <h2 class="manage-header-title">Tenant dan produk</h2>
+          <button type="button" id="kasir-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah tenant</button>
         </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h3>Produk Area ${areaLabel}</h3>
-            <button type="button" id="kasir-add-prod-btn" class="btn btn-primary btn-sm" ${
-              ownTenants.length === 0 ? "disabled" : ""
-            }>+ Tambah Produk</button>
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Produk</th>
-                  <th>Harga</th>
-                  <th>Status</th>
-                  <th class="text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${
-                  ownProducts.length === 0
-                    ? '<tr><td colspan="4" class="empty-state">Belum ada produk di area ini.</td></tr>'
-                    : ownProducts
-                        .map(
-                          (p) => `
-                        <tr>
-                          <td>
-                            <strong>${escapeHtml(p.nama)}</strong>
-                            <div class="text-muted" style="font-size:0.78rem">${escapeHtml(
-                              ownTenantIds[p.id_tenant] || p.id_tenant
-                            )}</div>
-                          </td>
-                          <td>${formatRupiah(p.harga)}</td>
-                          <td><span class="badge ${p.status === "aktif" ? "badge-success" : "badge-muted"}">${escapeHtml(
-                            p.status
-                          )}</span></td>
-                          <td class="text-right">
-                            <div class="btn-group" style="justify-content:flex-end;">
-                              <button type="button" class="btn btn-outline btn-sm" data-k-edit-prod="${escapeHtml(
-                                p.id
-                              )}">Edit</button>
-                              <button type="button" class="btn btn-outline btn-sm" data-k-toggle-prod="${escapeHtml(
-                                p.id
-                              )}">${p.status === "aktif" ? "Nonaktifkan" : "Aktifkan"}</button>
-                            </div>
-                          </td>
-                        </tr>
-                      `
-                        )
-                        .join("")
-                }
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <div>${listHtml}</div>
       </div>
     `;
 
-    const addTenantBtn = document.getElementById("kasir-add-tenant-btn");
-    if (addTenantBtn) addTenantBtn.addEventListener("click", () => openTenantFormModal(null));
-
-    const addProdBtn = document.getElementById("kasir-add-prod-btn");
-    if (addProdBtn) addProdBtn.addEventListener("click", () => openProductFormModal(null, ownTenants));
+    const addTop = document.getElementById("kasir-add-tenant-btn");
+    if (addTop) addTop.addEventListener("click", () => openTenantFormModal(null));
 
     container.querySelectorAll("[data-k-edit-tenant]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const tenant = ownTenants.find((t) => t.id === btn.dataset.kEditTenant);
+        const tenant = state.tenantMap.get(btn.dataset.kEditTenant);
         if (tenant) openTenantFormModal(tenant);
       });
     });
 
-    container.querySelectorAll("[data-k-toggle-tenant]").forEach((btn) => {
+    container.querySelectorAll("[data-k-del-tenant]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const tenant = ownTenants.find((t) => t.id === btn.dataset.kToggleTenant);
-        if (tenant) handleToggleStatus("tenant", tenant.id, tenant.status === "aktif" ? "nonaktif" : "aktif", btn);
+        const tenant = state.tenantMap.get(btn.dataset.kDelTenant);
+        if (tenant) handleDeleteTenantClick(tenant);
+      });
+    });
+
+    container.querySelectorAll("[data-k-add-prod]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tenant = state.tenantMap.get(btn.dataset.kAddProd);
+        if (tenant) openProductFormModal(null, tenant);
       });
     });
 
     container.querySelectorAll("[data-k-edit-prod]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const prod = ownProducts.find((p) => p.id === btn.dataset.kEditProd);
-        if (prod) openProductFormModal(prod, ownTenants);
+        const prod = state.productMap.get(btn.dataset.kEditProd);
+        if (prod) {
+          const tenant = state.tenantMap.get(prod.id_tenant);
+          openProductFormModal(prod, tenant);
+        }
       });
     });
 
-    container.querySelectorAll("[data-k-toggle-prod]").forEach((btn) => {
+    container.querySelectorAll("[data-k-del-prod]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const prod = ownProducts.find((p) => p.id === btn.dataset.kToggleProd);
-        if (prod) handleToggleStatus("produk", prod.id, prod.status === "aktif" ? "nonaktif" : "aktif", btn);
+        const prod = state.productMap.get(btn.dataset.kDelProd);
+        if (prod) handleDeleteProductClick(prod);
       });
     });
   }
 
-  function applyMasterRefresh(bootstrapData) {
-    if (!bootstrapData) return;
-    if (bootstrapData.config) state.config = bootstrapData.config;
-    if (Array.isArray(bootstrapData.tenants)) state.tenants = bootstrapData.tenants;
-    if (Array.isArray(bootstrapData.products)) state.products = bootstrapData.products;
-    renderAll();
+  function refreshMasterViews() {
+    rebuildMasterMaps();
+    renderProductMenu();
+    if (state.activeTab === "kelola") {
+      renderManageTab();
+    }
   }
 
   function openTenantFormModal(tenant) {
     const isEdit = Boolean(tenant);
-    const areaLabel = state.role === "ikhwan" ? "Ikhwan" : "Akhwat";
-
     openModal({
-      title: isEdit ? `Edit Tenant (${tenant.id})` : `Tambah Tenant Area ${areaLabel}`,
+      title: isEdit ? "Edit tenant" : "Tambah tenant",
       bodyHtml: `
         <div class="form-group">
-          <label for="k-tenant-nama" class="form-label">Nama Tenant</label>
+          <label for="k-tenant-nama" class="form-label">Nama tenant</label>
           <input type="text" id="k-tenant-nama" class="form-control" maxlength="80" value="${escapeHtml(
             isEdit ? tenant.nama : ""
-          )}" placeholder="Contoh: Stand Gorengan Ikhwan" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">Area</label>
-          <input type="text" class="form-control" value="${areaLabel}" disabled />
-        </div>
-        <div class="form-group">
-          <label for="k-tenant-status" class="form-label">Status</label>
-          <select id="k-tenant-status" class="form-control">
-            <option value="aktif" ${!isEdit || tenant.status === "aktif" ? "selected" : ""}>Aktif</option>
-            <option value="nonaktif" ${isEdit && tenant.status === "nonaktif" ? "selected" : ""}>Nonaktif</option>
-          </select>
+          )}" placeholder="Contoh: Kedai Ikhwan Jaya" />
         </div>
       `,
       footerButtons: [
-        { label: "Batal", className: "btn btn-outline", onClick: closeModal },
+        { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
         {
           label: "Simpan",
           className: "btn btn-primary",
-          onClick: async (btn) => {
+          isPrimary: true,
+          onClick: () => {
             const nama = document.getElementById("k-tenant-nama").value.trim();
-            const status = document.getElementById("k-tenant-status").value;
             if (!nama) {
               showToast("Nama tenant wajib diisi.", "error");
               return;
             }
-            btn.disabled = true;
-            btn.textContent = "Menyimpan...";
-            try {
-              const data = await api("saveTenant", {
-                id: isEdit ? tenant.id : "",
-                nama,
-                area: state.role,
-                status
+            closeModal();
+
+            const prevSnapshot = state.tenants.map((t) => ({ ...t }));
+            if (isEdit) {
+              const targetId = tenant.id;
+              const applyEdit = () => {
+                const t =
+                  state.tenantMap.get(MasterSync.resolveId(targetId)) ||
+                  state.tenantMap.get(targetId);
+                if (t) t.nama = nama;
+                refreshMasterViews();
+              };
+              applyEdit();
+              showToast("Tersimpan", "success");
+              MasterSync.enqueue({
+                action: "saveTenant",
+                payload: { id: targetId, nama, area: state.role },
+                errorMessage: "Gagal menyimpan tenant. Periksa koneksi lalu coba lagi.",
+                onSuccess: (res) => {
+                  if (res && res.tenant) {
+                    const t = state.tenantMap.get(res.tenant.id);
+                    if (t) Object.assign(t, res.tenant);
+                    refreshMasterViews();
+                  }
+                },
+                onRollback: () => {
+                  state.tenants = prevSnapshot;
+                  refreshMasterViews();
+                },
+                onReapply: applyEdit
               });
-              applyMasterRefresh(data);
-              closeModal();
-              showToast("Tenant berhasil disimpan.", "success");
-            } catch (err) {
-              showToast(err.message || "Gagal menyimpan tenant.", "error");
-              btn.disabled = false;
-              btn.textContent = "Simpan";
+            } else {
+              const tmpId = "tmp_t_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+              const newTenant = { id: tmpId, nama, area: state.role };
+              const applyAdd = () => {
+                if (!state.tenants.some((t) => t.id === tmpId)) {
+                  state.tenants.push({ ...newTenant });
+                }
+                refreshMasterViews();
+              };
+              applyAdd();
+              showToast("Tersimpan", "success");
+              MasterSync.enqueue({
+                action: "saveTenant",
+                tempId: tmpId,
+                payload: { id: "", nama, area: state.role },
+                errorMessage: "Gagal menambah tenant. Periksa koneksi lalu coba lagi.",
+                onSuccess: (res) => {
+                  if (res && res.tenant) {
+                    const idx = state.tenants.findIndex((t) => t.id === tmpId);
+                    if (idx !== -1) state.tenants[idx] = res.tenant;
+                    state.products.forEach((p) => {
+                      if (p.id_tenant === tmpId) p.id_tenant = res.tenant.id;
+                    });
+                    refreshMasterViews();
+                  }
+                },
+                onRollback: () => {
+                  state.tenants = prevSnapshot;
+                  refreshMasterViews();
+                },
+                onReapply: applyAdd
+              });
             }
           }
         }
@@ -949,81 +1209,109 @@ const KasirView = (() => {
     });
   }
 
-  function openProductFormModal(prod, ownTenants) {
+  function openProductFormModal(prod, tenant) {
     const isEdit = Boolean(prod);
+    const idTenant = isEdit ? prod.id_tenant : tenant ? tenant.id : "";
+    const tenantName = tenant ? tenant.nama : "";
+
     openModal({
-      title: isEdit ? `Edit Produk (${prod.id})` : "Tambah Produk Baru",
+      title: isEdit ? "Edit produk" : `Tambah produk (${tenantName})`,
       bodyHtml: `
         <div class="form-group">
-          <label for="k-prod-tenant" class="form-label">Tenant</label>
-          <select id="k-prod-tenant" class="form-control">
-            ${ownTenants
-              .map(
-                (t) =>
-                  `<option value="${escapeHtml(t.id)}" ${
-                    isEdit && prod.id_tenant === t.id ? "selected" : ""
-                  }>${escapeHtml(t.nama)} (${escapeHtml(t.status)})</option>`
-              )
-              .join("")}
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="k-prod-nama" class="form-label">Nama Produk</label>
+          <label for="k-prod-nama" class="form-label">Nama produk</label>
           <input type="text" id="k-prod-nama" class="form-control" maxlength="100" value="${escapeHtml(
             isEdit ? prod.nama : ""
-          )}" placeholder="Contoh: Es Jeruk Segar" />
+          )}" placeholder="Contoh: Es Teh Manis" />
         </div>
         <div class="form-group">
-          <label for="k-prod-harga" class="form-label">Harga (Rp, bilangan bulat)</label>
+          <label for="k-prod-harga" class="form-label">Harga (Rp)</label>
           <input type="number" id="k-prod-harga" class="form-control" min="0" step="500" value="${
             isEdit ? prod.harga : ""
           }" placeholder="Contoh: 5000" />
         </div>
-        <div class="form-group">
-          <label for="k-prod-status" class="form-label">Status</label>
-          <select id="k-prod-status" class="form-control">
-            <option value="aktif" ${!isEdit || prod.status === "aktif" ? "selected" : ""}>Aktif</option>
-            <option value="nonaktif" ${isEdit && prod.status === "nonaktif" ? "selected" : ""}>Nonaktif</option>
-          </select>
-        </div>
       `,
       footerButtons: [
-        { label: "Batal", className: "btn btn-outline", onClick: closeModal },
+        { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
         {
           label: "Simpan",
           className: "btn btn-primary",
-          onClick: async (btn) => {
-            const id_tenant = document.getElementById("k-prod-tenant").value;
+          isPrimary: true,
+          onClick: () => {
             const nama = document.getElementById("k-prod-nama").value.trim();
             const harga = Number(document.getElementById("k-prod-harga").value);
-            const status = document.getElementById("k-prod-status").value;
 
             if (!nama) {
               showToast("Nama produk wajib diisi.", "error");
               return;
             }
             if (!isFinite(harga) || Math.floor(harga) !== harga || harga < 0) {
-              showToast("Harga harus bilangan bulat >= 0.", "error");
+              showToast("Harga harus bilangan bulat Rp >= 0.", "error");
               return;
             }
+            closeModal();
 
-            btn.disabled = true;
-            btn.textContent = "Menyimpan...";
-            try {
-              const data = await api("saveProduct", {
-                id: isEdit ? prod.id : "",
-                id_tenant,
-                nama,
-                harga,
-                status
+            const prevSnapshot = state.products.map((p) => ({ ...p }));
+            if (isEdit) {
+              const targetId = prod.id;
+              const applyEdit = () => {
+                const p =
+                  state.productMap.get(MasterSync.resolveId(targetId)) ||
+                  state.productMap.get(targetId);
+                if (p) {
+                  p.nama = nama;
+                  p.harga = harga;
+                }
+                refreshMasterViews();
+              };
+              applyEdit();
+              showToast("Tersimpan", "success");
+              MasterSync.enqueue({
+                action: "saveProduct",
+                payload: { id: targetId, id_tenant: idTenant, nama, harga },
+                errorMessage: "Gagal menyimpan produk. Periksa koneksi lalu coba lagi.",
+                onSuccess: (res) => {
+                  if (res && res.product) {
+                    const p = state.productMap.get(res.product.id);
+                    if (p) Object.assign(p, res.product);
+                    refreshMasterViews();
+                  }
+                },
+                onRollback: () => {
+                  state.products = prevSnapshot;
+                  refreshMasterViews();
+                },
+                onReapply: applyEdit
               });
-              applyMasterRefresh(data);
-              closeModal();
-              showToast("Produk berhasil disimpan.", "success");
-            } catch (err) {
-              showToast(err.message || "Gagal menyimpan produk.", "error");
-              btn.disabled = false;
-              btn.textContent = "Simpan";
+            } else {
+              const tmpId = "tmp_p_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+              const newProd = { id: tmpId, id_tenant: idTenant, nama, harga };
+              const applyAdd = () => {
+                const resolvedTid = MasterSync.resolveId(idTenant);
+                if (!state.products.some((p) => p.id === tmpId)) {
+                  state.products.push({ ...newProd, id_tenant: resolvedTid });
+                }
+                refreshMasterViews();
+              };
+              applyAdd();
+              showToast("Tersimpan", "success");
+              MasterSync.enqueue({
+                action: "saveProduct",
+                tempId: tmpId,
+                payload: { id: "", id_tenant: idTenant, nama, harga },
+                errorMessage: "Gagal menambah produk. Periksa koneksi lalu coba lagi.",
+                onSuccess: (res) => {
+                  if (res && res.product) {
+                    const idx = state.products.findIndex((p) => p.id === tmpId);
+                    if (idx !== -1) state.products[idx] = res.product;
+                    refreshMasterViews();
+                  }
+                },
+                onRollback: () => {
+                  state.products = prevSnapshot;
+                  refreshMasterViews();
+                },
+                onReapply: applyAdd
+              });
             }
           }
         }
@@ -1031,16 +1319,92 @@ const KasirView = (() => {
     });
   }
 
-  async function handleToggleStatus(type, id, newStatus, btnEl) {
-    if (btnEl) btnEl.disabled = true;
-    try {
-      const data = await api("toggleStatus", { type, id, status: newStatus });
-      applyMasterRefresh(data);
-      showToast(`Status berhasil diubah menjadi ${newStatus}.`, "success");
-    } catch (err) {
-      showToast(err.message || "Gagal mengubah status.", "error");
-      if (btnEl) btnEl.disabled = false;
-    }
+  function handleDeleteProductClick(prod) {
+    openDeleteProductConfirm({
+      product: prod,
+      onConfirm: () => {
+        const snapshotProducts = state.products.map((p) => ({ ...p }));
+        const targetId = prod.id;
+        const removeOptimistic = () => {
+          state.products = state.products.filter((p) => p.id !== targetId);
+          delete state.cart[targetId];
+          refreshMasterViews();
+          renderCartFull();
+        };
+        const restoreSnapshot = () => {
+          state.products = snapshotProducts;
+          refreshMasterViews();
+        };
+
+        MasterSync.scheduleUndoDelete({
+          key: "del_prod_" + targetId,
+          message: "Dihapus",
+          onOptimisticRemove: removeOptimistic,
+          onUndo: restoreSnapshot,
+          onCommit: () => {
+            MasterSync.enqueue({
+              action: "deleteProduct",
+              payload: { id: targetId },
+              errorMessage: "Gagal menghapus produk. Periksa koneksi lalu coba lagi.",
+              onRollback: restoreSnapshot,
+              onReapply: removeOptimistic
+            });
+          }
+        });
+      }
+    });
+  }
+
+  function handleDeleteTenantClick(tenant) {
+    const affectedProducts = state.products.filter(
+      (p) => p.id_tenant === tenant.id
+    );
+    openDeleteTenantChoiceModal({
+      tenant,
+      productCount: affectedProducts.length,
+      onChooseMode: (mode) => {
+        const snapshotTenants = state.tenants.map((t) => ({ ...t }));
+        const snapshotProducts = state.products.map((p) => ({ ...p }));
+        const targetId = tenant.id;
+
+        const removeOptimistic = () => {
+          state.products = state.products.filter((p) => {
+            if (p.id_tenant === targetId) {
+              delete state.cart[p.id];
+              return false;
+            }
+            return true;
+          });
+          if (mode === "semua") {
+            state.tenants = state.tenants.filter((t) => t.id !== targetId);
+          }
+          refreshMasterViews();
+          renderCartFull();
+        };
+
+        const restoreSnapshot = () => {
+          state.tenants = snapshotTenants;
+          state.products = snapshotProducts;
+          refreshMasterViews();
+        };
+
+        MasterSync.scheduleUndoDelete({
+          key: "del_tenant_" + targetId + "_" + mode,
+          message: "Dihapus",
+          onOptimisticRemove: removeOptimistic,
+          onUndo: restoreSnapshot,
+          onCommit: () => {
+            MasterSync.enqueue({
+              action: "deleteTenant",
+              payload: { id: targetId, mode },
+              errorMessage: "Gagal menghapus tenant. Periksa koneksi lalu coba lagi.",
+              onRollback: restoreSnapshot,
+              onReapply: removeOptimistic
+            });
+          }
+        });
+      }
+    });
   }
 
   return {

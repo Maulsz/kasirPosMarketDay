@@ -8,8 +8,8 @@
  * 4. Salin "Web app URL" yang berakhiran /exec, lalu tempel di bawah ini.
  *
  * PENTING: Setiap kali Anda mengubah file Code.gs (misalnya mengubah NAMA_EVENT
- * atau KASIR_LIHAT_SEMUA_TENANT), wajib lakukan:
+ * atau SPREADSHEET_ID), wajib lakukan:
  * Deploy > Manage deployments > ikon pensil (Edit) > Version: New version > Deploy.
  * URL Web App tetap sama, jadi file config.js ini tidak perlu diubah lagi.
  */
-const API_URL = "https://script.google.com/macros/s/AKfycbwLO_Mm9KemdUhdl8bSfngV_NJ0jo85LcS8kBvFENbMPBKRlwV7QsB2uGzQpEZafDEI/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbzsNu0ewFCikbzwULND7o3ezA_oU93UL8XKQghuVpF3opHJSJnFP2PYqcM4JUZjRbrAIA/exec";
