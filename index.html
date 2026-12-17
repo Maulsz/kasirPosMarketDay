@@ -292,10 +292,8 @@
               </div>
 
               <div id="qris-payment-panel" class="qris-payment-panel hidden">
-                <div class="qris-actions-row">
-                  <button type="button" id="qris-show-qr-btn" class="btn btn-outline btn-sm hidden">Tampilkan QRIS</button>
-                  <button type="button" id="qris-photo-btn" class="btn btn-outline btn-sm">Foto bukti</button>
-                  <input type="file" id="qris-photo-input" accept="image/*" capture="environment" class="hidden" />
+                <div id="qris-show-wrap" class="qris-show-wrap hidden">
+                  <button type="button" id="qris-show-qr-btn" class="btn btn-outline btn-sm btn-block">Tampilkan QRIS</button>
                 </div>
 
                 <div id="qris-photo-preview-box" class="qris-preview-box hidden">
@@ -303,11 +301,19 @@
                   <div class="qris-preview-meta">
                     <span id="qris-photo-info" class="qris-photo-info">Foto siap dikirim</span>
                     <div class="qris-preview-btns">
-                      <button type="button" id="qris-photo-retake-btn" class="btn-text-action">Ulangi</button>
+                      <button type="button" id="qris-change-photo-btn" class="btn-text-action" aria-expanded="false">Ganti foto</button>
                       <button type="button" id="qris-photo-delete-btn" class="btn-text-action text-danger">Hapus</button>
                     </div>
                   </div>
                 </div>
+
+                <div id="qris-photo-source-row" class="qris-actions-row">
+                  <button type="button" id="qris-camera-btn" class="btn btn-outline btn-sm">Ambil foto</button>
+                  <button type="button" id="qris-gallery-btn" class="btn btn-outline btn-sm">Dari galeri</button>
+                </div>
+
+                <input type="file" id="qris-photo-camera-input" accept="image/*" capture="environment" class="hidden" />
+                <input type="file" id="qris-photo-gallery-input" accept="image/*" class="hidden" />
               </div>
 
               <button type="button" id="pay-submit-btn" class="btn btn-bayar btn-block" disabled>

@@ -299,16 +299,26 @@ const KasirView = (() => {
       showQrBtn.addEventListener("click", openQrisImageModal);
     }
 
-    const photoBtn = document.getElementById("qris-photo-btn");
-    const retakeBtn = document.getElementById("qris-photo-retake-btn");
+    const cameraBtn = document.getElementById("qris-camera-btn");
+    const galleryBtn = document.getElementById("qris-gallery-btn");
+    const changePhotoBtn = document.getElementById("qris-change-photo-btn");
     const deletePhotoBtn = document.getElementById("qris-photo-delete-btn");
-    const photoInput = document.getElementById("qris-photo-input");
+    const cameraInput = document.getElementById("qris-photo-camera-input");
+    const galleryInput = document.getElementById("qris-photo-gallery-input");
+    const sourceRow = document.getElementById("qris-photo-source-row");
 
-    if (photoBtn && photoInput) {
-      photoBtn.addEventListener("click", () => photoInput.click());
+    if (cameraBtn && cameraInput) {
+      cameraBtn.addEventListener("click", () => cameraInput.click());
     }
-    if (retakeBtn && photoInput) {
-      retakeBtn.addEventListener("click", () => photoInput.click());
+    if (galleryBtn && galleryInput) {
+      galleryBtn.addEventListener("click", () => galleryInput.click());
+    }
+    if (changePhotoBtn && sourceRow) {
+      changePhotoBtn.addEventListener("click", () => {
+        const akanTampil = sourceRow.classList.contains("hidden");
+        sourceRow.classList.toggle("hidden", !akanTampil);
+        changePhotoBtn.setAttribute("aria-expanded", akanTampil ? "true" : "false");
+      });
     }
     if (deletePhotoBtn) {
       deletePhotoBtn.addEventListener("click", () => {
@@ -316,14 +326,19 @@ const KasirView = (() => {
         updatePaymentFeedback();
       });
     }
-    if (photoInput) {
-      photoInput.addEventListener("change", (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (file) {
-          handleQrisPhotoSelected(file);
-        }
-        e.target.value = "";
-      });
+
+    const onPhotoInputChange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) {
+        handleQrisPhotoSelected(file);
+      }
+      e.target.value = "";
+    };
+    if (cameraInput) {
+      cameraInput.addEventListener("change", onPhotoInputChange);
+    }
+    if (galleryInput) {
+      galleryInput.addEventListener("change", onPhotoInputChange);
     }
 
     const recentList = document.getElementById("recent-orders-list");
@@ -937,9 +952,9 @@ const KasirView = (() => {
     if (cashPanel) cashPanel.classList.toggle("hidden", isQris);
     if (qrisPanel) qrisPanel.classList.toggle("hidden", !isQris);
 
-    const showQrBtn = document.getElementById("qris-show-qr-btn");
-    if (showQrBtn) {
-      showQrBtn.classList.toggle("hidden", !getConfiguredQrisImagePath());
+    const showQrWrap = document.getElementById("qris-show-wrap");
+    if (showQrWrap) {
+      showQrWrap.classList.toggle("hidden", !getConfiguredQrisImagePath());
     }
   }
 
@@ -987,12 +1002,14 @@ const KasirView = (() => {
     const previewBox = document.getElementById("qris-photo-preview-box");
     const previewImg = document.getElementById("qris-photo-preview-img");
     const infoEl = document.getElementById("qris-photo-info");
-    const photoBtn = document.getElementById("qris-photo-btn");
+    const sourceRow = document.getElementById("qris-photo-source-row");
+    const changePhotoBtn = document.getElementById("qris-change-photo-btn");
 
     if (previewBox) previewBox.classList.add("hidden");
     if (previewImg) previewImg.removeAttribute("src");
     if (infoEl) infoEl.textContent = "";
-    if (photoBtn) photoBtn.classList.remove("hidden");
+    if (sourceRow) sourceRow.classList.remove("hidden");
+    if (changePhotoBtn) changePhotoBtn.setAttribute("aria-expanded", "false");
   }
 
   function handleQrisPhotoSelected(file) {
@@ -1063,16 +1080,18 @@ const KasirView = (() => {
         const previewBox = document.getElementById("qris-photo-preview-box");
         const previewImg = document.getElementById("qris-photo-preview-img");
         const infoEl = document.getElementById("qris-photo-info");
-        const photoBtn = document.getElementById("qris-photo-btn");
+        const sourceRow = document.getElementById("qris-photo-source-row");
+        const changePhotoBtn = document.getElementById("qris-change-photo-btn");
 
         if (previewImg) previewImg.src = chosenDataUrl;
         if (infoEl) infoEl.textContent = `Foto siap dikirim (${Math.max(1, Math.round(chosenBytes / 1024))} KB)`;
         if (previewBox) previewBox.classList.remove("hidden");
-        if (photoBtn) photoBtn.classList.add("hidden");
+        if (sourceRow) sourceRow.classList.add("hidden");
+        if (changePhotoBtn) changePhotoBtn.setAttribute("aria-expanded", "false");
 
         updatePaymentFeedback();
       } catch (err) {
-        showToast("Gagal memproses foto. Pastikan file berupa gambar.", "error");
+        showToast("Format foto tidak didukung. Pilih foto JPG atau PNG, atau ambil foto langsung.", "error");
       } finally {
         URL.revokeObjectURL(objUrl);
       }
@@ -1080,7 +1099,7 @@ const KasirView = (() => {
 
     img.onerror = () => {
       URL.revokeObjectURL(objUrl);
-      showToast("File bukan gambar yang dapat dibaca.", "error");
+      showToast("Format foto tidak didukung. Pilih foto JPG atau PNG, atau ambil foto langsung.", "error");
     };
 
     img.src = objUrl;
@@ -1118,7 +1137,7 @@ const KasirView = (() => {
       if (largeWarn) largeWarn.classList.add("hidden");
       if (isQrisPhotoRequired() && !state.qrisPhotoBase64) {
         payBtn.disabled = true;
-        payReason.textContent = "Ambil foto bukti dulu";
+        payReason.textContent = "Tambahkan foto bukti dulu";
         return;
       }
       payBtn.disabled = false;

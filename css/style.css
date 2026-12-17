@@ -1279,25 +1279,37 @@ textarea:focus-visible {
 }
 
 .qris-payment-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin-bottom: 10px;
 }
 
+.qris-show-wrap .btn {
+  min-height: 44px;
+}
+
 .qris-actions-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .qris-actions-row .btn {
-  flex: 1 1 130px;
-  min-height: 46px;
+  width: 100%;
+  min-height: 44px;
+}
+
+@media (max-width: 380px) {
+  .qris-actions-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .qris-preview-box {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 9px;
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
