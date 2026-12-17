@@ -35,10 +35,21 @@
  *    - Fungsi `setupSheets` akan membuat 4 tab wajib (`Tenant`, `Produk`,
  *      `Transaksi`, `Detail`), menerapkan format tabel rapi, rumus VLOOKUP
  *      kolom `nama_tenant` di `Produk`, serta 2 tenant & beberapa produk contoh
- *      bila tab masih kosong.
- *    - CATATAN MIGRASI DARI VERSI LAMA: Jika spreadsheet Anda sudah memiliki
- *      4 tab dengan struktur kolom lama, hapus keempat tab lama tersebut dulu
- *      lalu jalankan `setupSheets` lagi.
+ *      bila tab masih kosong. Jika tab `Transaksi` sudah ada dari versi
+ *      sebelumnya namun belum memiliki kolom `metode` / `bukti` / `diubah`,
+ *      `setupSheets` akan menambahkan kolom tersebut tanpa menghapus data lama
+ *      (baris lama otomatis diisi metode `tunai`).
+ *    - IZIN GOOGLE DRIVE (`izinkanDrive`): Karena backend menyimpan foto bukti
+ *      QRIS ke folder Google Drive (`Bukti Transaksi Market Day`), pilih dan
+ *      jalankan fungsi `izinkanDrive` (atau `setupSheets`) di dropdown toolbar
+ *      editor Apps Script untuk memicu persetujuan izin akses Drive dan
+ *      memastikan folder bukti terbentuk sebelum hari-H, BARU lakukan:
+ *      `Deploy > Manage deployments > Edit (ikon pensil) > Version: New version > Deploy`.
+ *      Semua foto bukti disimpan PRIVAT di folder Drive Anda (tidak dibagikan
+ *      publik) dan hanya dapat dibuka oleh Admin melalui aplikasi web.
+ *    - CATATAN MIGRASI DARI VERSI LAMA: Jika spreadsheet Anda masih memakai
+ *      struktur kolom master `status` versi lama di `Tenant`/`Produk`, hapus
+ *      tab lama tersebut dulu lalu jalankan `setupSheets` lagi.
  *
  * 4. ATUR 3 PASSWORD BERBEDA DI SCRIPT PROPERTIES (WAJIB)
  *    - Klik ikon roda gigi `Project Settings` (Setelan Proyek) di menu kiri.
@@ -79,10 +90,11 @@
  * 8. PENTING SETIAP KALI MENGUBAH KODE `Code.gs`
  *    - Perubahan kode di editor (termasuk ubah `NAMA_EVENT`) TIDAK otomatis
  *      aktif di URL Web App.
- *    - Setiap kali mengedit `Code.gs`, Anda WAJIB melakukan:
+ *    - Setelah menempel kode baru, jalankan satu fungsi (misalnya `setupSheets`)
+ *      dari editor dan setujui izin akses Drive (bila diminta), baru lakukan:
  *      `Deploy` > `Manage deployments` > klik ikon pensil (Edit) >
  *      pada dropdown `Version` pilih `New version` > klik `Deploy`.
- *    - URL Web App akan tetap sama, jadi `js/config.js` tidak perlu diubah lagi.
+ *    - URL Web App akan tetap sama, jadi `API_URL` di `js/config.js` tidak perlu diubah lagi.
  *
  * 9. TROUBLESHOOTING SINGKAT
  *    - Error CORS / Failed to fetch di browser:
@@ -108,7 +120,7 @@
 // KONFIGURASI (UBAH SESUAI KEBUTUHAN ACARA ANDA)
 // ============================================================================
 
-var SPREADSHEET_ID = "";   // ID spreadsheet. Ambil dari URL: https://docs.google.com/spreadsheets/d/ID_ADA_DI_SINI/edit . Kosongkan jika script dibuat dari Extensions > Apps Script di dalam spreadsheet itu.
+var SPREADSHEET_ID = "1DJRgkL9Zge8aFOGlIFSBHdphXmK81BDKQbh4SabVMko";   // ID spreadsheet. Ambil dari URL: https://docs.google.com/spreadsheets/d/ID_ADA_DI_SINI/edit . Kosongkan jika script dibuat dari Extensions > Apps Script di dalam spreadsheet itu.
 var NAMA_EVENT = "Market Day";   // Nama acara yang tampil di header aplikasi kasir & admin.
 var LOGIN_MAX_ATTEMPTS = 10;   // Batas maksimal percobaan password salah secara global sebelum dikunci sementara.
 var LOGIN_WINDOW_SECONDS = 300;   // Durasi jendela penguncian login gagal dalam detik (300 detik = 5 menit).
@@ -124,11 +136,14 @@ var SHEET_DETAIL = 'Detail';
 
 var HEADERS_TENANT = ['id', 'nama', 'area'];
 var HEADERS_PRODUK = ['id', 'id_tenant', 'nama_tenant', 'nama', 'harga'];
-var HEADERS_TRANSAKSI = ['no_pesanan', 'waktu', 'kasir', 'total', 'bayar', 'kembalian', 'status'];
+var HEADERS_TRANSAKSI = ['no_pesanan', 'waktu', 'kasir', 'metode', 'total', 'bayar', 'kembalian', 'status', 'bukti', 'diubah'];
 var HEADERS_DETAIL = ['no_pesanan', 'id_tenant', 'nama_tenant', 'id_produk', 'nama_produk', 'harga', 'qty', 'subtotal'];
 
 var PROP_NEXT_TENANT = 'NEXT_TENANT_NO';
 var PROP_NEXT_PRODUCT = 'NEXT_PRODUCT_NO';
+var PROP_BUKTI_FOLDER_ID = 'BUKTI_FOLDER_ID';
+var BUKTI_FOLDER_NAME = 'Bukti Transaksi Market Day';
+var MAX_BUKTI_BYTES = 1048576; // Maksimal 1 MB (1024 * 1024 byte)
 
 var CACHE_MASTER_KEY = 'md_master_data_v2';
 var CACHE_MASTER_TTL = 3600; // 1 jam
@@ -336,7 +351,9 @@ function perbaikiRumusProduk() {
 
 /**
  * Memastikan sheet tersedia dan memvalidasi header terhadap struktur baru.
- * Jika terdeteksi header struktur lama, menghentikan proses tanpa menimpa data.
+ * Khusus tab Transaksi: jika kolom dasar lengkap namun belum punya kolom `metode`
+ * atau `bukti`, kolom tersebut ditambahkan tanpa menghapus data lama (baris lama diisi "tunai").
+ * Jika terdeteksi header struktur lama lainnya, menghentikan proses tanpa menimpa data.
  */
 function ensureSheetStructure_(ss, name, expectedHeaders) {
   var sheet = ss.getSheetByName(name);
@@ -364,8 +381,44 @@ function ensureSheetStructure_(ss, name, expectedHeaders) {
     return sheet;
   }
 
-  // Pastikan seluruh kolom wajib ada di baris 1 dan jumlah kolom sesuai
   var colMap = getColumnMap_(sheet);
+
+  // Migrasi aman tab Transaksi lama: tambahkan kolom metode / bukti / diubah bila belum ada
+  if (name === SHEET_TRANSAKSI) {
+    var baseTxHeaders = ['no_pesanan', 'waktu', 'kasir', 'total', 'bayar', 'kembalian', 'status'];
+    var hasAllBase = baseTxHeaders.every(function (h) {
+      return Boolean(colMap[h]);
+    });
+    var allAllowed = existingTrimmed.every(function (h) {
+      return expectedHeaders.indexOf(h) !== -1;
+    });
+    if (hasAllBase && allAllowed) {
+      var curLastCol = sheet.getLastColumn();
+      var dataRows = sheet.getLastRow() - 1;
+      if (!colMap.metode) {
+        curLastCol += 1;
+        sheet.getRange(1, curLastCol).setValue('metode');
+        if (dataRows > 0) {
+          var tunaiFill = [];
+          for (var tf = 0; tf < dataRows; tf++) {
+            tunaiFill.push(['tunai']);
+          }
+          sheet.getRange(2, curLastCol, dataRows, 1).setValues(tunaiFill);
+        }
+      }
+      if (!colMap.bukti) {
+        curLastCol += 1;
+        sheet.getRange(1, curLastCol).setValue('bukti');
+      }
+      if (!colMap.diubah) {
+        curLastCol += 1;
+        sheet.getRange(1, curLastCol).setValue('diubah');
+      }
+      return sheet;
+    }
+  }
+
+  // Pastikan seluruh kolom wajib ada di baris 1 dan jumlah kolom sesuai
   var allExpectedPresent = expectedHeaders.every(function (h) {
     return Boolean(colMap[h]);
   });
@@ -427,7 +480,10 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
     nama_produk: 220,
     area: 90,
     kasir: 90,
+    metode: 85,
     status: 90,
+    bukti: 260,
+    diubah: 210,
     no_pesanan: 110,
     waktu: 160,
     harga: 115,
@@ -446,7 +502,7 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
     }
     var dataColRange = sheet.getRange(2, cIdx, dataRowCount, 1);
 
-    if (colKey === 'id' || colKey === 'id_tenant' || colKey === 'id_produk' || colKey === 'area' || colKey === 'kasir' || colKey === 'status' || colKey === 'no_pesanan' || colKey === 'waktu') {
+    if (colKey === 'id' || colKey === 'id_tenant' || colKey === 'id_produk' || colKey === 'area' || colKey === 'kasir' || colKey === 'metode' || colKey === 'status' || colKey === 'no_pesanan' || colKey === 'waktu') {
       dataColRange.setHorizontalAlignment('center');
     } else if (colKey === 'harga' || colKey === 'total' || colKey === 'bayar' || colKey === 'kembalian' || colKey === 'subtotal') {
       dataColRange.setHorizontalAlignment('right').setNumberFormat('"Rp"#,##0');
@@ -502,6 +558,13 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
         .build();
       sheet.getRange(2, colMap.kasir, dataRowCount, 1).setDataValidation(kasirRule);
     }
+    if (colMap.metode) {
+      var metodeRule = SpreadsheetApp.newDataValidation()
+        .requireValueInList(['tunai', 'qris'], true)
+        .setAllowInvalid(false)
+        .build();
+      sheet.getRange(2, colMap.metode, dataRowCount, 1).setDataValidation(metodeRule);
+    }
     if (colMap.status) {
       var txStatusRule = SpreadsheetApp.newDataValidation()
         .requireValueInList(['aktif', 'batal'], true)
@@ -521,6 +584,17 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
       sheet.setConditionalFormatRules([batalRule]);
     }
   }
+}
+
+/**
+ * Fungsi bantu manual untuk memicu persetujuan izin Google Drive dan
+ * memastikan folder bukti transaksi sudah terbentuk sebelum acara.
+ */
+function izinkanDrive() {
+  var folder = getOrCreateBuktiFolder_();
+  var url = typeof folder.getUrl === 'function' ? folder.getUrl() : ('https://drive.google.com/drive/folders/' + folder.getId());
+  Logger.log('Folder bukti siap: ' + url);
+  return url;
 }
 
 /**
@@ -593,6 +667,14 @@ function doPost(e) {
         return handleBootstrap_(session);
       case 'saveTransaction':
         return handleSaveTransaction_(session, payload);
+      case 'getRiwayat':
+        return handleGetRiwayat_(session);
+      case 'updateTransaction':
+        return handleUpdateTransaction_(session, payload);
+      case 'uploadBukti':
+        return handleUploadBukti_(session, payload);
+      case 'getBukti':
+        return handleGetBukti_(session, payload);
       case 'saveTenant':
         return handleSaveTenant_(session, payload);
       case 'saveProduct':
@@ -605,6 +687,8 @@ function doPost(e) {
         return handleGetAdminData_(session);
       case 'cancelTransaction':
         return handleCancelTransaction_(session, payload);
+      case 'restoreTransaction':
+        return handleRestoreTransaction_(session, payload);
       case 'resetData':
         return handleResetData_(session, payload);
       default:
@@ -913,17 +997,18 @@ function buildBootstrapPayload_(role) {
 }
 
 /**
- * Menghitung nomor pesanan terakhir, ringkasan kasir, dan maks 10 pesanan terakhir milik kasir.
- * Membaca kolom lewat getColumnMap_(sheet).
+ * Membaca transaksi milik kasir tertentu (diurutkan terbaru lebih dulu), rincian Detail,
+ * nomor pesanan terakhir (termasuk transaksi batal), serta ringkasan aktif.
  */
-function getCashierStatsAndRecent_(ss, role) {
+function readCashierTransactionsAndSummary_(ss, role, limitCount) {
   var txSheet = ss.getSheetByName(SHEET_TRANSAKSI);
   var detailSheet = ss.getSheetByName(SHEET_DETAIL);
   var prefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
 
   var lastOrderNumber = 0;
   var jumlahPesanan = 0;
-  var totalUang = 0;
+  var totalTunai = 0;
+  var totalQris = 0;
   var ownTransactions = [];
 
   if (txSheet && txSheet.getLastRow() > 1) {
@@ -932,10 +1017,13 @@ function getCashierStatsAndRecent_(ss, role) {
     var cNo = (txCol.no_pesanan || 1) - 1;
     var cWaktu = (txCol.waktu || 2) - 1;
     var cKasir = (txCol.kasir || 3) - 1;
-    var cTotal = (txCol.total || 4) - 1;
-    var cBayar = (txCol.bayar || 5) - 1;
-    var cKembali = (txCol.kembalian || 6) - 1;
-    var cStatus = (txCol.status || 7) - 1;
+    var cMetode = txCol.metode ? txCol.metode - 1 : -1;
+    var cTotal = (txCol.total || 5) - 1;
+    var cBayar = (txCol.bayar || 6) - 1;
+    var cKembali = (txCol.kembalian || 7) - 1;
+    var cStatus = (txCol.status || 8) - 1;
+    var cBukti = txCol.bukti ? txCol.bukti - 1 : -1;
+    var cDiubah = txCol.diubah ? txCol.diubah - 1 : -1;
 
     for (var i = 0; i < txRows.length; i++) {
       var noPesanan = String(txRows[i][cNo] || '').trim();
@@ -949,36 +1037,47 @@ function getCashierStatsAndRecent_(ss, role) {
       }
 
       var kasir = String(txRows[i][cKasir] || '').trim().toLowerCase();
+      var txMetode = cMetode >= 0 ? (String(txRows[i][cMetode] || '').trim().toLowerCase() || 'tunai') : 'tunai';
+      if (txMetode !== 'tunai' && txMetode !== 'qris') txMetode = 'tunai';
       var txStatus = String(txRows[i][cStatus] || '').trim().toLowerCase() || 'aktif';
       var total = Math.round(Number(txRows[i][cTotal]) || 0);
       var bayar = Math.round(Number(txRows[i][cBayar]) || 0);
       var kembalian = Math.round(Number(txRows[i][cKembali]) || 0);
       var waktu = formatCellTime_(txRows[i][cWaktu]);
+      var bukti = cBukti >= 0 ? String(txRows[i][cBukti] || '').trim() : '';
+      var diubah = cDiubah >= 0 ? String(txRows[i][cDiubah] || '').trim() : '';
 
       if (kasir === role) {
         if (txStatus === 'aktif') {
           jumlahPesanan += 1;
-          totalUang += total;
+          if (txMetode === 'qris') {
+            totalQris += total;
+          } else {
+            totalTunai += total;
+          }
         }
         ownTransactions.push({
           no_pesanan: noPesanan,
           waktu: waktu,
           kasir: kasir,
+          metode: txMetode,
           total: total,
           bayar: bayar,
           kembalian: kembalian,
           status: txStatus,
+          bukti: Boolean(bukti),
+          diubah: diubah,
           items: []
         });
       }
     }
   }
 
-  var recent = ownTransactions.slice(-10).reverse();
-  if (recent.length > 0 && detailSheet && detailSheet.getLastRow() > 1) {
-    var recentMap = {};
-    for (var r = 0; r < recent.length; r++) {
-      recentMap[recent[r].no_pesanan] = recent[r];
+  var selected = limitCount > 0 ? ownTransactions.slice(-limitCount).reverse() : ownTransactions.reverse();
+  if (selected.length > 0 && detailSheet && detailSheet.getLastRow() > 1) {
+    var txByNo = {};
+    for (var r = 0; r < selected.length; r++) {
+      txByNo[selected[r].no_pesanan] = selected[r];
     }
     var dCol = getColumnMap_(detailSheet);
     var detailRows = detailSheet.getRange(2, 1, detailSheet.getLastRow() - 1, detailSheet.getLastColumn()).getValues();
@@ -993,8 +1092,8 @@ function getCashierStatsAndRecent_(ss, role) {
 
     for (var d = 0; d < detailRows.length; d++) {
       var dNo = String(detailRows[d][cdNo] || '').trim();
-      if (recentMap[dNo]) {
-        recentMap[dNo].items.push({
+      if (txByNo[dNo]) {
+        txByNo[dNo].items.push({
           id_tenant: String(detailRows[d][cdTenant] || '').trim(),
           nama_tenant: String(detailRows[d][cdNamaTenant] || '').trim(),
           id_produk: String(detailRows[d][cdProd] || '').trim(),
@@ -1011,10 +1110,37 @@ function getCashierStatsAndRecent_(ss, role) {
     lastOrderNumber: lastOrderNumber,
     summary: {
       jumlahPesanan: jumlahPesanan,
-      totalUang: totalUang
+      totalUang: totalTunai,
+      totalTunai: totalTunai,
+      totalQris: totalQris
     },
-    recentTransactions: recent
+    transactions: selected
   };
+}
+
+/**
+ * Menghitung nomor pesanan terakhir, ringkasan kasir, dan maks 10 pesanan terakhir milik kasir.
+ */
+function getCashierStatsAndRecent_(ss, role) {
+  var res = readCashierTransactionsAndSummary_(ss, role, 10);
+  return {
+    lastOrderNumber: res.lastOrderNumber,
+    summary: res.summary,
+    recentTransactions: res.transactions
+  };
+}
+
+/**
+ * Mengembalikan seluruh riwayat transaksi milik kasir pemanggil (hanya kasir ikhwan/akhwat).
+ */
+function handleGetRiwayat_(session) {
+  assertRole_(session, ['ikhwan', 'akhwat']);
+  var ss = getSpreadsheet_();
+  var res = readCashierTransactionsAndSummary_(ss, session.role, 0);
+  return jsonOk_({
+    transactions: res.transactions,
+    summary: res.summary
+  });
 }
 
 // ============================================================================
@@ -1035,6 +1161,14 @@ function handleSaveTransaction_(session, payload) {
     return jsonError_('Format nomor pesanan harus seperti ' + expectedPrefix + '001.');
   }
 
+  var rawMetode = payload.metode === undefined || payload.metode === null || payload.metode === ''
+    ? 'tunai'
+    : payload.metode;
+  var metode = String(rawMetode).trim().toLowerCase();
+  if (metode !== 'tunai' && metode !== 'qris') {
+    return jsonError_('Metode pembayaran harus "tunai" atau "qris".');
+  }
+
   var rawItems = payload.items;
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     return jsonError_('Keranjang pesanan kosong.');
@@ -1043,9 +1177,11 @@ function handleSaveTransaction_(session, payload) {
     return jsonError_('Jumlah jenis item dalam satu transaksi terlalu banyak.');
   }
 
-  var bayar = Number(payload.bayar);
-  if (!isFinite(bayar) || Math.floor(bayar) !== bayar || bayar < 0 || bayar > 1000000000) {
-    return jsonError_('Nominal uang diterima harus berupa bilangan bulat Rupiah yang valid.');
+  var bayarInput = Number(payload.bayar);
+  if (metode === 'tunai') {
+    if (!isFinite(bayarInput) || Math.floor(bayarInput) !== bayarInput || bayarInput < 0 || bayarInput > 1000000000) {
+      return jsonError_('Nominal uang diterima harus berupa bilangan bulat Rupiah yang valid.');
+    }
   }
 
   var master = getMasterData_();
@@ -1117,10 +1253,19 @@ function handleSaveTransaction_(session, payload) {
     });
   }
 
-  if (bayar < totalServer) {
-    return jsonError_('Uang diterima kurang. Total belanja adalah Rp ' + totalServer + '.');
+  var bayarServer;
+  var kembalianServer;
+  if (metode === 'qris') {
+    // Untuk QRIS, server memaksa bayar = total dan kembalian = 0
+    bayarServer = totalServer;
+    kembalianServer = 0;
+  } else {
+    if (bayarInput < totalServer) {
+      return jsonError_('Uang diterima kurang. Total belanja adalah Rp ' + totalServer + '.');
+    }
+    bayarServer = bayarInput;
+    kembalianServer = bayarServer - totalServer;
   }
-  var kembalianServer = bayar - totalServer;
 
   var lock = LockService.getScriptLock();
   try {
@@ -1165,10 +1310,13 @@ function handleSaveTransaction_(session, payload) {
       no_pesanan: sanitizeForSheet_(noPesanan),
       waktu: waktuStr,
       kasir: role,
+      metode: metode,
       total: totalServer,
-      bayar: bayar,
+      bayar: bayarServer,
       kembalian: kembalianServer,
-      status: 'aktif'
+      status: 'aktif',
+      bukti: '',
+      diubah: ''
     })];
     txSheet.getRange(txLastRow + 1, 1, 1, txColsCount).setValues(txRowData);
 
@@ -1199,16 +1347,541 @@ function handleSaveTransaction_(session, payload) {
         no_pesanan: noPesanan,
         waktu: waktuStr,
         kasir: role,
+        metode: metode,
         total: totalServer,
-        bayar: bayar,
+        bayar: bayarServer,
         kembalian: kembalianServer,
         status: 'aktif',
+        bukti: false,
+        diubah: '',
         items: validatedItems
       },
       summary: updatedStats.summary
     });
   } finally {
     lock.releaseLock();
+  }
+}
+
+/**
+ * Mengedit item dan pembayaran pesanan aktif milik kasir pemanggil.
+ * Item yang sudah ada di Detail mempertahankan snapshot harga & nama lama;
+ * produk terhapus tidak bisa ditambah qty-nya; item baru memakai harga terkini server.
+ * Metode pembayaran tidak dapat diubah.
+ */
+function handleUpdateTransaction_(session, payload) {
+  assertRole_(session, ['ikhwan', 'akhwat']);
+
+  var role = session.role;
+  var expectedPrefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
+  var noPesanan = sanitizeText_(payload.no_pesanan, 30);
+
+  if (!noPesanan || noPesanan.indexOf(expectedPrefix) !== 0 || !/^(IKH|AKH)-\d{3,}$/.test(noPesanan)) {
+    return jsonError_('Nomor pesanan tidak valid untuk kasir ' + role + '.');
+  }
+
+  var rawItems = payload.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return jsonError_('Minimal harus ada 1 item dalam pesanan.');
+  }
+  if (rawItems.length > 100) {
+    return jsonError_('Jumlah jenis item dalam satu transaksi terlalu banyak.');
+  }
+
+  var mergedQty = {};
+  var orderedIds = [];
+  for (var i = 0; i < rawItems.length; i++) {
+    var item = rawItems[i] || {};
+    var idProduk = String(item.id_produk || '').trim();
+    var qty = Number(item.qty);
+
+    if (!idProduk) {
+      return jsonError_('ID produk tidak boleh kosong.');
+    }
+    if (!isFinite(qty) || Math.floor(qty) !== qty || qty <= 0 || qty > 9999) {
+      return jsonError_('Jumlah (qty) produk harus bilangan bulat positif (1 - 9999).');
+    }
+    if (!mergedQty[idProduk]) {
+      mergedQty[idProduk] = 0;
+      orderedIds.push(idProduk);
+    }
+    mergedQty[idProduk] += qty;
+  }
+
+  var master = getMasterData_();
+  var tenantMap = {};
+  for (var t = 0; t < master.tenants.length; t++) {
+    tenantMap[master.tenants[t].id] = master.tenants[t];
+  }
+  var productMap = {};
+  for (var p = 0; p < master.products.length; p++) {
+    productMap[master.products[p].id] = master.products[p];
+  }
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_TIMEOUT_MS);
+  } catch (lockErr) {
+    return jsonError_('Server sedang sibuk memproses antrean kasir lain. Silakan coba lagi.');
+  }
+
+  try {
+    var ss = getSpreadsheet_();
+    var txSheet = ss.getSheetByName(SHEET_TRANSAKSI);
+    var detailSheet = ss.getSheetByName(SHEET_DETAIL);
+    if (!txSheet || !detailSheet || txSheet.getLastRow() <= 1) {
+      return jsonError_('Pesanan ' + noPesanan + ' tidak ditemukan.');
+    }
+
+    var txCol = getColumnMap_(txSheet);
+    var txColsCount = Math.max(txSheet.getLastColumn(), HEADERS_TRANSAKSI.length);
+    var cNo = (txCol.no_pesanan || 1) - 1;
+    var cWaktu = (txCol.waktu || 2) - 1;
+    var cKasir = (txCol.kasir || 3) - 1;
+    var cMetode = txCol.metode ? txCol.metode - 1 : -1;
+    var cTotal = (txCol.total || 5) - 1;
+    var cBayar = (txCol.bayar || 6) - 1;
+    var cKembali = (txCol.kembalian || 7) - 1;
+    var cStatus = (txCol.status || 8) - 1;
+    var cBukti = txCol.bukti ? txCol.bukti - 1 : -1;
+
+    var txRows = txSheet.getRange(2, 1, txSheet.getLastRow() - 1, txSheet.getLastColumn()).getValues();
+    var foundRow = -1;
+    var foundRowValues = null;
+
+    for (var r = 0; r < txRows.length; r++) {
+      if (String(txRows[r][cNo] || '').trim() === noPesanan) {
+        foundRow = r + 2;
+        foundRowValues = txRows[r];
+        break;
+      }
+    }
+
+    if (foundRow === -1) {
+      return jsonError_('Pesanan ' + noPesanan + ' tidak ditemukan.');
+    }
+
+    var rowKasir = String(foundRowValues[cKasir] || '').trim().toLowerCase();
+    if (rowKasir !== role) {
+      return jsonError_('Akses ditolak: Anda tidak boleh mengedit transaksi milik kasir lain.');
+    }
+
+    var rowStatus = String(foundRowValues[cStatus] || '').trim().toLowerCase() || 'aktif';
+    if (rowStatus !== 'aktif') {
+      return jsonError_('Pesanan yang sudah dibatalkan tidak dapat diedit.');
+    }
+
+    var rowMetode = cMetode >= 0 ? (String(foundRowValues[cMetode] || '').trim().toLowerCase() || 'tunai') : 'tunai';
+    if (rowMetode !== 'tunai' && rowMetode !== 'qris') rowMetode = 'tunai';
+    var waktuAsli = formatCellTime_(foundRowValues[cWaktu]);
+    var existingBukti = cBukti >= 0 ? String(foundRowValues[cBukti] || '').trim() : '';
+
+    // Kumpulkan snapshot Detail lama dan nomor baris yang harus dihapus
+    var dCol = getColumnMap_(detailSheet);
+    var detailColsCount = Math.max(detailSheet.getLastColumn(), HEADERS_DETAIL.length);
+    var existingSnapByProd = {};
+    var rowsToDelete = [];
+
+    if (detailSheet.getLastRow() > 1) {
+      var dRows = detailSheet.getRange(2, 1, detailSheet.getLastRow() - 1, detailSheet.getLastColumn()).getValues();
+      var cdNo = (dCol.no_pesanan || 1) - 1;
+      var cdTenant = (dCol.id_tenant || 2) - 1;
+      var cdNamaTenant = (dCol.nama_tenant || 3) - 1;
+      var cdProd = (dCol.id_produk || 4) - 1;
+      var cdNamaProd = (dCol.nama_produk || 5) - 1;
+      var cdHarga = (dCol.harga || 6) - 1;
+      var cdQty = (dCol.qty || 7) - 1;
+
+      for (var dr = 0; dr < dRows.length; dr++) {
+        if (String(dRows[dr][cdNo] || '').trim() === noPesanan) {
+          rowsToDelete.push(dr + 2);
+          var snapPid = String(dRows[dr][cdProd] || '').trim();
+          var snapQty = Math.round(Number(dRows[dr][cdQty]) || 0);
+          if (!existingSnapByProd[snapPid]) {
+            existingSnapByProd[snapPid] = {
+              id_tenant: String(dRows[dr][cdTenant] || '').trim(),
+              nama_tenant: String(dRows[dr][cdNamaTenant] || '').trim(),
+              id_produk: snapPid,
+              nama_produk: String(dRows[dr][cdNamaProd] || '').trim(),
+              harga: Math.round(Number(dRows[dr][cdHarga]) || 0),
+              qty: snapQty
+            };
+          } else {
+            existingSnapByProd[snapPid].qty += snapQty;
+          }
+        }
+      }
+    }
+
+    var validatedItems = [];
+    var totalServer = 0;
+
+    for (var k = 0; k < orderedIds.length; k++) {
+      var pid = orderedIds[k];
+      var newQty = mergedQty[pid];
+      var snap = existingSnapByProd[pid];
+      var liveProd = productMap[pid];
+      var liveTenant = liveProd ? tenantMap[liveProd.id_tenant] : null;
+      var isLiveInArea = Boolean(liveProd && liveTenant && liveTenant.area === role);
+
+      if (snap) {
+        // Produk sudah ada di Detail: pertahankan harga & nama snapshot lama
+        if (!isLiveInArea && newQty > snap.qty) {
+          return jsonError_('Produk "' + snap.nama_produk + '" sudah dihapus, jumlahnya tidak boleh ditambah.');
+        }
+        var snapSubtotal = snap.harga * newQty;
+        totalServer += snapSubtotal;
+        validatedItems.push({
+          id_tenant: snap.id_tenant,
+          nama_tenant: snap.nama_tenant,
+          id_produk: snap.id_produk,
+          nama_produk: snap.nama_produk,
+          harga: snap.harga,
+          qty: newQty,
+          subtotal: snapSubtotal
+        });
+      } else {
+        // Produk baru: wajib ada di Produk dan milik area kasir
+        if (!liveProd || !liveTenant) {
+          return jsonError_('Produk baru yang dipilih tidak ditemukan atau sudah dihapus.');
+        }
+        if (liveTenant.area !== role) {
+          return jsonError_('Produk "' + liveProd.nama + '" berasal dari area lain dan tidak dapat ditambahkan di kasir ' + role + '.');
+        }
+        var liveHarga = Math.round(Number(liveProd.harga));
+        if (!isFinite(liveHarga) || liveHarga < 0) {
+          return jsonError_('Harga produk "' + liveProd.nama + '" tidak valid.');
+        }
+        var liveSub = liveHarga * newQty;
+        totalServer += liveSub;
+        validatedItems.push({
+          id_tenant: liveProd.id_tenant,
+          nama_tenant: liveTenant.nama,
+          id_produk: liveProd.id,
+          nama_produk: liveProd.nama,
+          harga: liveHarga,
+          qty: newQty,
+          subtotal: liveSub
+        });
+      }
+    }
+
+    var bayarServer;
+    var kembalianServer;
+    if (rowMetode === 'qris') {
+      bayarServer = totalServer;
+      kembalianServer = 0;
+    } else {
+      var bayarInput = Number(payload.bayar);
+      if (!isFinite(bayarInput) || Math.floor(bayarInput) !== bayarInput || bayarInput < 0 || bayarInput > 1000000000) {
+        return jsonError_('Nominal uang diterima harus berupa bilangan bulat Rupiah yang valid.');
+      }
+      if (bayarInput < totalServer) {
+        return jsonError_('Uang diterima kurang. Total belanja adalah Rp ' + totalServer + '.');
+      }
+      bayarServer = bayarInput;
+      kembalianServer = bayarServer - totalServer;
+    }
+
+    // Hapus baris Detail lama dari paling bawah ke atas
+    rowsToDelete.sort(function (a, b) { return b - a; });
+    for (var delIdx = 0; delIdx < rowsToDelete.length; delIdx++) {
+      detailSheet.deleteRow(rowsToDelete[delIdx]);
+    }
+
+    // Tulis Detail baru dengan SATU kali setValues
+    var newDetailRows = [];
+    for (var m = 0; m < validatedItems.length; m++) {
+      var vi = validatedItems[m];
+      newDetailRows.push(buildRowByColMap_(dCol, detailColsCount, {
+        no_pesanan: sanitizeForSheet_(noPesanan),
+        id_tenant: sanitizeForSheet_(vi.id_tenant),
+        nama_tenant: sanitizeForSheet_(vi.nama_tenant),
+        id_produk: sanitizeForSheet_(vi.id_produk),
+        nama_produk: sanitizeForSheet_(vi.nama_produk),
+        harga: vi.harga,
+        qty: vi.qty,
+        subtotal: vi.subtotal
+      }));
+    }
+    var detailLastRow = detailSheet.getLastRow();
+    detailSheet.getRange(detailLastRow + 1, 1, newDetailRows.length, detailColsCount).setValues(newDetailRows);
+
+    var diubahText = appendDiubahEntry_(foundRowValues[txCol.diubah ? txCol.diubah - 1 : -1] || '', 'diedit', role);
+    var updatedTxRow = [];
+    for (var c = 0; c < txColsCount; c++) {
+      updatedTxRow.push(c < foundRowValues.length ? foundRowValues[c] : '');
+    }
+    updatedTxRow[cTotal] = totalServer;
+    updatedTxRow[cBayar] = bayarServer;
+    updatedTxRow[cKembali] = kembalianServer;
+    if (txCol.diubah) {
+      updatedTxRow[txCol.diubah - 1] = diubahText;
+    }
+    txSheet.getRange(foundRow, 1, 1, txColsCount).setValues([updatedTxRow]);
+
+    SpreadsheetApp.flush();
+
+    var updatedStats = getCashierStatsAndRecent_(ss, role);
+    return jsonOk_({
+      transaksi: {
+        no_pesanan: noPesanan,
+        waktu: waktuAsli,
+        kasir: role,
+        metode: rowMetode,
+        total: totalServer,
+        bayar: bayarServer,
+        kembalian: kembalianServer,
+        status: 'aktif',
+        bukti: Boolean(existingBukti),
+        diubah: diubahText,
+        items: validatedItems
+      },
+      summary: updatedStats.summary
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ============================================================================
+// BUKTI FOTO QRIS (GOOGLE DRIVE PRIVAT)
+// ============================================================================
+
+/**
+ * Mengambil atau membuat folder "Bukti Transaksi Market Day" di Google Drive
+ * dan menyimpan ID-nya di Script Properties BUKTI_FOLDER_ID.
+ */
+function getOrCreateBuktiFolder_() {
+  var props = PropertiesService.getScriptProperties();
+  var savedId = String(props.getProperty(PROP_BUKTI_FOLDER_ID) || '').trim();
+  if (savedId) {
+    try {
+      var existing = DriveApp.getFolderById(savedId);
+      if (existing && (!existing.isTrashed || !existing.isTrashed())) {
+        return existing;
+      }
+    } catch (ignore) {}
+  }
+
+  var folders = DriveApp.getFoldersByName(BUKTI_FOLDER_NAME);
+  while (folders.hasNext()) {
+    var candidate = folders.next();
+    if (!candidate.isTrashed || !candidate.isTrashed()) {
+      props.setProperty(PROP_BUKTI_FOLDER_ID, candidate.getId());
+      return candidate;
+    }
+  }
+
+  var created = DriveApp.createFolder(BUKTI_FOLDER_NAME);
+  props.setProperty(PROP_BUKTI_FOLDER_ID, created.getId());
+  return created;
+}
+
+/**
+ * Mengunggah foto bukti pembayaran QRIS (JPEG maks 1 MB) ke Google Drive privat
+ * dan mencatat link-nya ke kolom bukti di tab Transaksi. Idempoten per no_pesanan.
+ */
+function handleUploadBukti_(session, payload) {
+  assertRole_(session, ['ikhwan', 'akhwat']);
+
+  var role = session.role;
+  var expectedPrefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
+  var noPesanan = sanitizeText_(payload.no_pesanan, 30);
+
+  if (!noPesanan || noPesanan.indexOf(expectedPrefix) !== 0 || !/^(IKH|AKH)-\d{3,}$/.test(noPesanan)) {
+    return jsonError_('Nomor pesanan tidak valid untuk kasir ' + role + '.');
+  }
+
+  var rawImage = String(payload.image_base64 || '').trim();
+  if (!rawImage) {
+    return jsonError_('Data foto bukti wajib dikirim.');
+  }
+
+  if (rawImage.indexOf('data:') === 0) {
+    var jpegPrefixMatch = /^data:image\/jpe?g;base64,/i.exec(rawImage);
+    if (!jpegPrefixMatch) {
+      return jsonError_('Format foto bukti harus JPEG.');
+    }
+    rawImage = rawImage.substring(jpegPrefixMatch[0].length);
+  }
+
+  var cleanBase64 = rawImage.replace(/\s+/g, '');
+  if (!cleanBase64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanBase64)) {
+    return jsonError_('Format base64 foto bukti tidak valid.');
+  }
+
+  var bytes;
+  try {
+    bytes = Utilities.base64Decode(cleanBase64);
+  } catch (decErr) {
+    return jsonError_('Gagal mendekode foto bukti base64.');
+  }
+
+  if (!bytes || bytes.length < 4) {
+    return jsonError_('File foto bukti kosong atau rusak.');
+  }
+  if (bytes.length > MAX_BUKTI_BYTES) {
+    return jsonError_('Ukuran foto bukti melebihi batas maksimal 1 MB.');
+  }
+
+  // Validasi header JPEG (magic bytes: FF D8 FF)
+  var b0 = bytes[0] & 0xFF;
+  var b1 = bytes[1] & 0xFF;
+  var b2 = bytes[2] & 0xFF;
+  if (b0 !== 0xFF || b1 !== 0xD8 || b2 !== 0xFF) {
+    return jsonError_('Isi file bukti bukan gambar JPEG yang valid.');
+  }
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_TIMEOUT_MS);
+  } catch (lockErr) {
+    return jsonError_('Server sedang sibuk memproses antrean. Silakan kirim ulang foto.');
+  }
+
+  try {
+    var ss = getSpreadsheet_();
+    var txSheet = ss.getSheetByName(SHEET_TRANSAKSI);
+    if (!txSheet || txSheet.getLastRow() <= 1) {
+      return jsonError_('Pesanan ' + noPesanan + ' tidak ditemukan.');
+    }
+
+    var txCol = getColumnMap_(txSheet);
+    if (!txCol.bukti) {
+      return jsonError_('Kolom bukti belum tersedia di tab Transaksi. Jalankan setupSheets terlebih dahulu.');
+    }
+
+    var cNo = (txCol.no_pesanan || 1) - 1;
+    var cKasir = (txCol.kasir || 3) - 1;
+    var cMetode = txCol.metode ? txCol.metode - 1 : -1;
+    var cStatus = (txCol.status || 8) - 1;
+    var cBuktiColNum = txCol.bukti;
+
+    var rows = txSheet.getRange(2, 1, txSheet.getLastRow() - 1, txSheet.getLastColumn()).getValues();
+    var foundRow = -1;
+    var rowData = null;
+
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i][cNo] || '').trim() === noPesanan) {
+        foundRow = i + 2;
+        rowData = rows[i];
+        break;
+      }
+    }
+
+    if (foundRow === -1) {
+      return jsonError_('Pesanan ' + noPesanan + ' tidak ditemukan.');
+    }
+
+    var rowKasir = String(rowData[cKasir] || '').trim().toLowerCase();
+    if (rowKasir !== role) {
+      return jsonError_('Akses ditolak: pesanan ini milik kasir lain.');
+    }
+
+    var rowStatus = String(rowData[cStatus] || '').trim().toLowerCase() || 'aktif';
+    if (rowStatus !== 'aktif') {
+      return jsonError_('Pesanan berstatus batal dan tidak menerima unggahan foto bukti.');
+    }
+
+    var rowMetode = cMetode >= 0 ? (String(rowData[cMetode] || '').trim().toLowerCase() || 'tunai') : 'tunai';
+    if (rowMetode !== 'qris') {
+      return jsonError_('Foto bukti hanya berlaku untuk pesanan metode QRIS.');
+    }
+
+    var existingBukti = String(rowData[cBuktiColNum - 1] || '').trim();
+    if (existingBukti) {
+      return jsonOk_({
+        duplicate: true,
+        no_pesanan: noPesanan,
+        bukti: existingBukti
+      });
+    }
+
+    var folder = getOrCreateBuktiFolder_();
+    var tz = Session.getScriptTimeZone() || 'Asia/Jakarta';
+    var stamp = Utilities.formatDate(new Date(), tz, 'yyyyMMdd-HHmmss');
+    var fileName = noPesanan + '_' + stamp + '.jpg';
+    var blob = Utilities.newBlob(bytes, 'image/jpeg', fileName);
+    var file = folder.createFile(blob);
+    var fileId = file.getId();
+    var viewLink = 'https://drive.google.com/file/d/' + fileId + '/view';
+
+    txSheet.getRange(foundRow, cBuktiColNum).setValue(viewLink);
+    SpreadsheetApp.flush();
+
+    return jsonOk_({
+      duplicate: false,
+      no_pesanan: noPesanan,
+      bukti: viewLink
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Mengambil foto bukti dari Google Drive sebagai data URL base64 (khusus Admin)
+ * tanpa membuka akses publik pada file Drive.
+ */
+function handleGetBukti_(session, payload) {
+  assertRole_(session, ['admin']);
+
+  var noPesanan = String(payload.no_pesanan || '').trim();
+  if (!noPesanan) {
+    return jsonError_('Nomor pesanan wajib diisi.');
+  }
+
+  var ss = getSpreadsheet_();
+  var txSheet = ss.getSheetByName(SHEET_TRANSAKSI);
+  if (!txSheet || txSheet.getLastRow() <= 1) {
+    return jsonError_('Data transaksi tidak ditemukan.');
+  }
+
+  var txCol = getColumnMap_(txSheet);
+  if (!txCol.bukti) {
+    return jsonError_('Kolom bukti belum tersedia di tab Transaksi.');
+  }
+
+  var cNo = (txCol.no_pesanan || 1) - 1;
+  var cBukti = txCol.bukti - 1;
+  var rows = txSheet.getRange(2, 1, txSheet.getLastRow() - 1, txSheet.getLastColumn()).getValues();
+  var buktiLink = '';
+  var found = false;
+
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][cNo] || '').trim() === noPesanan) {
+      found = true;
+      buktiLink = String(rows[i][cBukti] || '').trim();
+      break;
+    }
+  }
+
+  if (!found) {
+    return jsonError_('Pesanan ' + noPesanan + ' tidak ditemukan.');
+  }
+  if (!buktiLink) {
+    return jsonError_('Pesanan ' + noPesanan + ' belum memiliki foto bukti.');
+  }
+
+  var idMatch = /\/d\/([a-zA-Z0-9_-]+)/.exec(buktiLink) || /[?&]id=([a-zA-Z0-9_-]+)/.exec(buktiLink);
+  var fileId = idMatch ? idMatch[1] : buktiLink;
+  if (!fileId) {
+    return jsonError_('Link foto bukti tidak valid.');
+  }
+
+  try {
+    var file = DriveApp.getFileById(fileId);
+    var blob = file.getBlob();
+    var contentType = blob.getContentType() || 'image/jpeg';
+    var base64 = Utilities.base64Encode(blob.getBytes());
+    return jsonOk_({
+      no_pesanan: noPesanan,
+      dataUrl: 'data:' + contentType + ';base64,' + base64,
+      link: buktiLink
+    });
+  } catch (err) {
+    return jsonError_('Foto bukti gagal diambil dari Google Drive: ' + err.message);
   }
 }
 
@@ -1652,10 +2325,21 @@ function computeAdminData_(master) {
 
   var totalPesanan = 0;
   var totalUangMasuk = 0;
+  var totalTunai = 0;
+  var totalQris = 0;
   var uangKasirIkhwan = 0;
+  var tunaiKasirIkhwan = 0;
+  var qrisKasirIkhwan = 0;
   var uangKasirAkhwat = 0;
+  var tunaiKasirAkhwat = 0;
+  var qrisKasirAkhwat = 0;
   var pesananIkhwan = 0;
   var pesananAkhwat = 0;
+
+  var batalJumlah = 0;
+  var batalTotalUang = 0;
+  var batalOlehKasir = 0;
+  var batalOlehAdmin = 0;
 
   var activeTxSet = {};
   var txMap = {};
@@ -1667,31 +2351,50 @@ function computeAdminData_(master) {
     var cNo = (txCol.no_pesanan || 1) - 1;
     var cWaktu = (txCol.waktu || 2) - 1;
     var cKasir = (txCol.kasir || 3) - 1;
-    var cTotal = (txCol.total || 4) - 1;
-    var cBayar = (txCol.bayar || 5) - 1;
-    var cKembali = (txCol.kembalian || 6) - 1;
-    var cStatus = (txCol.status || 7) - 1;
+    var cMetode = txCol.metode ? txCol.metode - 1 : -1;
+    var cTotal = (txCol.total || 5) - 1;
+    var cBayar = (txCol.bayar || 6) - 1;
+    var cKembali = (txCol.kembalian || 7) - 1;
+    var cStatus = (txCol.status || 8) - 1;
+    var cBukti = txCol.bukti ? txCol.bukti - 1 : -1;
+    var cDiubah = txCol.diubah ? txCol.diubah - 1 : -1;
 
     for (var r = 0; r < txRows.length; r++) {
       var noPesanan = String(txRows[r][cNo] || '').trim();
       if (!noPesanan) continue;
       var waktu = formatCellTime_(txRows[r][cWaktu]);
       var kasir = String(txRows[r][cKasir] || '').trim().toLowerCase();
+      var txMetode = cMetode >= 0 ? (String(txRows[r][cMetode] || '').trim().toLowerCase() || 'tunai') : 'tunai';
+      if (txMetode !== 'tunai' && txMetode !== 'qris') txMetode = 'tunai';
       var total = Math.round(Number(txRows[r][cTotal]) || 0);
       var bayar = Math.round(Number(txRows[r][cBayar]) || 0);
       var kembalian = Math.round(Number(txRows[r][cKembali]) || 0);
       var txStatus = String(txRows[r][cStatus] || '').trim().toLowerCase() || 'aktif';
+      var bukti = cBukti >= 0 ? String(txRows[r][cBukti] || '').trim() : '';
+      var diubah = cDiubah >= 0 ? String(txRows[r][cDiubah] || '').trim() : '';
 
       var txObj = {
         no_pesanan: noPesanan,
         waktu: waktu,
         kasir: kasir,
+        metode: txMetode,
         total: total,
         bayar: bayar,
         kembalian: kembalian,
         status: txStatus,
+        bukti: bukti,
+        hasBukti: Boolean(bukti),
+        diubah: diubah,
+        catatan: diubah,
+        batalOleh: '',
+        batalPada: '',
         items: []
       };
+      if (txStatus === 'batal') {
+        var batalInfo = extractLastBatalInfo_(diubah);
+        txObj.batalOleh = batalInfo.batalOleh;
+        txObj.batalPada = batalInfo.batalPada;
+      }
       transactions.push(txObj);
       txMap[noPesanan] = txObj;
 
@@ -1699,12 +2402,29 @@ function computeAdminData_(master) {
         activeTxSet[noPesanan] = true;
         totalPesanan += 1;
         totalUangMasuk += total;
+        if (txMetode === 'qris') {
+          totalQris += total;
+        } else {
+          totalTunai += total;
+        }
         if (kasir === 'ikhwan') {
           uangKasirIkhwan += total;
           pesananIkhwan += 1;
+          if (txMetode === 'qris') qrisKasirIkhwan += total;
+          else tunaiKasirIkhwan += total;
         } else if (kasir === 'akhwat') {
           uangKasirAkhwat += total;
           pesananAkhwat += 1;
+          if (txMetode === 'qris') qrisKasirAkhwat += total;
+          else tunaiKasirAkhwat += total;
+        }
+      } else if (txStatus === 'batal') {
+        batalJumlah += 1;
+        batalTotalUang += total;
+        if (txObj.batalOleh === 'ikhwan' || txObj.batalOleh === 'akhwat') {
+          batalOlehKasir += 1;
+        } else if (txObj.batalOleh === 'admin') {
+          batalOlehAdmin += 1;
         }
       }
     }
@@ -1799,10 +2519,22 @@ function computeAdminData_(master) {
     recap: {
       totalPesanan: totalPesanan,
       totalUangMasuk: totalUangMasuk,
+      totalTunai: totalTunai,
+      totalQris: totalQris,
       uangKasirIkhwan: uangKasirIkhwan,
+      tunaiKasirIkhwan: tunaiKasirIkhwan,
+      qrisKasirIkhwan: qrisKasirIkhwan,
       uangKasirAkhwat: uangKasirAkhwat,
+      tunaiKasirAkhwat: tunaiKasirAkhwat,
+      qrisKasirAkhwat: qrisKasirAkhwat,
       pesananIkhwan: pesananIkhwan,
       pesananAkhwat: pesananAkhwat,
+      dibatalkan: {
+        jumlah: batalJumlah,
+        totalUang: batalTotalUang,
+        olehKasir: batalOlehKasir,
+        olehAdmin: batalOlehAdmin
+      },
       perTenant: perTenant,
       diperbaruiPada: formatTimestamp_(new Date())
     },
@@ -1811,6 +2543,102 @@ function computeAdminData_(master) {
 }
 
 function handleCancelTransaction_(session, payload) {
+  assertRole_(session, ['ikhwan', 'akhwat', 'admin']);
+
+  var role = session.role;
+  var noPesanan = String(payload.no_pesanan || '').trim();
+  if (!noPesanan) {
+    return jsonError_('Nomor pesanan wajib diisi.');
+  }
+
+  if (role !== 'admin') {
+    var expectedPrefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
+    if (noPesanan.indexOf(expectedPrefix) !== 0) {
+      return jsonError_('Akses ditolak: Anda hanya dapat membatalkan pesanan milik kasir Anda sendiri.');
+    }
+  }
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_TIMEOUT_MS);
+  } catch (e) {
+    return jsonError_('Server sedang sibuk. Silakan coba lagi.');
+  }
+
+  try {
+    var ss = getSpreadsheet_();
+    var txSheet = ss.getSheetByName(SHEET_TRANSAKSI);
+    if (!txSheet || txSheet.getLastRow() <= 1) {
+      return jsonError_('Data transaksi tidak ditemukan.');
+    }
+
+    var txCol = getColumnMap_(txSheet);
+    var cNo = (txCol.no_pesanan || 1) - 1;
+    var cKasir = (txCol.kasir || 3) - 1;
+    var cStatusColNum = txCol.status || 8;
+    var cDiubahColNum = txCol.diubah || 0;
+    var rows = txSheet.getRange(2, 1, txSheet.getLastRow() - 1, txSheet.getLastColumn()).getValues();
+    var foundRow = -1;
+    var currentStatus = '';
+    var rowKasir = '';
+
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i][cNo] || '').trim() === noPesanan) {
+        foundRow = i + 2;
+        currentStatus = String(rows[i][cStatusColNum - 1] || '').trim().toLowerCase();
+        rowKasir = String(rows[i][cKasir] || '').trim().toLowerCase();
+        break;
+      }
+    }
+
+    if (foundRow === -1) {
+      return jsonError_('Transaksi ' + noPesanan + ' tidak ditemukan.');
+    }
+    if (role !== 'admin' && rowKasir !== role) {
+      return jsonError_('Akses ditolak: Anda hanya dapat membatalkan pesanan milik kasir Anda sendiri.');
+    }
+    if (currentStatus === 'batal') {
+      return jsonError_('Transaksi ' + noPesanan + ' sudah berstatus batal.');
+    }
+
+    var srcRow = rows[foundRow - 2];
+    var existingDiubah = cDiubahColNum > 0 && cDiubahColNum - 1 < srcRow.length ? srcRow[cDiubahColNum - 1] : '';
+    var diubahText = appendDiubahEntry_(existingDiubah, 'batal', role);
+    var txColsCount = Math.max(txSheet.getLastColumn(), HEADERS_TRANSAKSI.length);
+    var updatedRow = [];
+    for (var colIdx = 0; colIdx < txColsCount; colIdx++) {
+      updatedRow.push(colIdx < srcRow.length ? srcRow[colIdx] : '');
+    }
+    updatedRow[cStatusColNum - 1] = 'batal';
+    if (cDiubahColNum > 0) {
+      updatedRow[cDiubahColNum - 1] = diubahText;
+    }
+    txSheet.getRange(foundRow, 1, 1, txColsCount).setValues([updatedRow]);
+    SpreadsheetApp.flush();
+
+    if (role === 'admin') {
+      var master = getMasterData_();
+      return jsonOk_(computeAdminData_(master));
+    }
+
+    var updatedStats = getCashierStatsAndRecent_(ss, role);
+    return jsonOk_({
+      no_pesanan: noPesanan,
+      status: 'batal',
+      diubah: diubahText,
+      summary: updatedStats.summary
+    });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Mengembalikan transaksi berstatus "batal" menjadi "aktif" (HANYA Admin).
+ * Baris Detail dan link foto bukti di Drive tidak diubah/disentuh.
+ * Menambahkan catatan "dikembalikan oleh admin" ke kolom diubah.
+ */
+function handleRestoreTransaction_(session, payload) {
   assertRole_(session, ['admin']);
 
   var noPesanan = String(payload.no_pesanan || '').trim();
@@ -1834,7 +2662,8 @@ function handleCancelTransaction_(session, payload) {
 
     var txCol = getColumnMap_(txSheet);
     var cNo = (txCol.no_pesanan || 1) - 1;
-    var cStatusColNum = txCol.status || 7;
+    var cStatusColNum = txCol.status || 8;
+    var cDiubahColNum = txCol.diubah || 0;
     var rows = txSheet.getRange(2, 1, txSheet.getLastRow() - 1, txSheet.getLastColumn()).getValues();
     var foundRow = -1;
     var currentStatus = '';
@@ -1842,7 +2671,7 @@ function handleCancelTransaction_(session, payload) {
     for (var i = 0; i < rows.length; i++) {
       if (String(rows[i][cNo] || '').trim() === noPesanan) {
         foundRow = i + 2;
-        currentStatus = String(rows[i][cStatusColNum - 1] || '').trim().toLowerCase();
+        currentStatus = String(rows[i][cStatusColNum - 1] || '').trim().toLowerCase() || 'aktif';
         break;
       }
     }
@@ -1850,11 +2679,26 @@ function handleCancelTransaction_(session, payload) {
     if (foundRow === -1) {
       return jsonError_('Transaksi ' + noPesanan + ' tidak ditemukan.');
     }
-    if (currentStatus === 'batal') {
-      return jsonError_('Transaksi ' + noPesanan + ' sudah berstatus batal.');
+    if (currentStatus === 'aktif') {
+      return jsonError_('Transaksi ' + noPesanan + ' sudah berstatus aktif.');
+    }
+    if (currentStatus !== 'batal') {
+      return jsonError_('Transaksi ' + noPesanan + ' tidak berstatus batal sehingga tidak dapat dikembalikan.');
     }
 
-    txSheet.getRange(foundRow, cStatusColNum).setValue('batal');
+    var srcRow = rows[foundRow - 2];
+    var existingDiubah = cDiubahColNum > 0 && cDiubahColNum - 1 < srcRow.length ? srcRow[cDiubahColNum - 1] : '';
+    var diubahText = appendDiubahEntry_(existingDiubah, 'dikembalikan', 'admin');
+    var txColsCount = Math.max(txSheet.getLastColumn(), HEADERS_TRANSAKSI.length);
+    var updatedRow = [];
+    for (var colIdx = 0; colIdx < txColsCount; colIdx++) {
+      updatedRow.push(colIdx < srcRow.length ? srcRow[colIdx] : '');
+    }
+    updatedRow[cStatusColNum - 1] = 'aktif';
+    if (cDiubahColNum > 0) {
+      updatedRow[cDiubahColNum - 1] = diubahText;
+    }
+    txSheet.getRange(foundRow, 1, 1, txColsCount).setValues([updatedRow]);
     SpreadsheetApp.flush();
 
     var master = getMasterData_();
@@ -1866,7 +2710,7 @@ function handleCancelTransaction_(session, payload) {
 
 /**
  * Menghapus seluruh baris Transaksi & Detail (khusus Admin, konfirmasi kata "RESET").
- * TIDAK menyentuh penghitung ID (NEXT_TENANT_NO, NEXT_PRODUCT_NO).
+ * TIDAK menyentuh penghitung ID (NEXT_TENANT_NO, NEXT_PRODUCT_NO) dan TIDAK menghapus foto bukti di Drive.
  */
 function handleResetData_(session, payload) {
   assertRole_(session, ['admin']);
@@ -1923,6 +2767,67 @@ function sanitizeForSheet_(str) {
     s = s.substring(1).trim();
   }
   return s;
+}
+
+/**
+ * Menambahkan entri catatan perubahan ke kolom diubah dengan pemisah " ; ".
+ * Panjang total dibatasi maksimal 500 karakter dengan membuang entri tertua.
+ */
+function appendDiubahEntry_(existing, aksi, peran) {
+  var waktu = formatTimestamp_(new Date());
+  var entriBaru = waktu + ' | ' + String(aksi || '').trim() + ' oleh ' + String(peran || '').trim();
+  var prev = existing === null || existing === undefined ? '' : String(existing).trim();
+
+  var entries = [];
+  if (prev) {
+    var parts = prev.split(' ; ');
+    for (var i = 0; i < parts.length; i++) {
+      var trimmed = parts[i].trim();
+      if (trimmed) entries.push(trimmed);
+    }
+  }
+  entries.push(entriBaru);
+
+  var combined = entries.join(' ; ');
+  while (combined.length > 500 && entries.length > 1) {
+    entries.shift();
+    combined = entries.join(' ; ');
+  }
+  if (combined.length > 500) {
+    combined = combined.substring(combined.length - 500);
+  }
+  return combined;
+}
+
+/**
+ * Mengambil { batalOleh, batalPada } dari entri "batal oleh X" TERAKHIR pada catatan diubah.
+ * Tahan terhadap format lama (satu entri tanpa pemisah) dan nilai kosong/non-string.
+ */
+function extractLastBatalInfo_(diubahText) {
+  if (typeof diubahText !== 'string' || !diubahText.trim()) {
+    return { batalOleh: '', batalPada: '' };
+  }
+
+  var parts = diubahText.split(' ; ');
+  for (var i = parts.length - 1; i >= 0; i--) {
+    var entry = parts[i].trim();
+    if (!entry) continue;
+    var match = /^(.*?)\s*\|\s*batal\s+oleh\s+(ikhwan|akhwat|admin)\b/i.exec(entry);
+    if (match) {
+      return {
+        batalOleh: match[2].toLowerCase(),
+        batalPada: String(match[1] || '').trim()
+      };
+    }
+    var roleOnlyMatch = /\bbatal\s+oleh\s+(ikhwan|akhwat|admin)\b/i.exec(entry);
+    if (roleOnlyMatch) {
+      return {
+        batalOleh: roleOnlyMatch[1].toLowerCase(),
+        batalPada: ''
+      };
+    }
+  }
+  return { batalOleh: '', batalPada: '' };
 }
 
 function formatTimestamp_(date) {

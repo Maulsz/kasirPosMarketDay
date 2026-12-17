@@ -158,6 +158,10 @@
               <span class="stat-label">Uang di kasir</span>
               <strong id="kasir-total-cash">Rp 0</strong>
             </div>
+            <div class="stat-chip">
+              <span class="stat-label">QRIS</span>
+              <strong id="kasir-total-qris">Rp 0</strong>
+            </div>
           </div>
           <div class="topbar-actions">
             <button type="button" id="kasir-logout-btn" class="btn btn-outline btn-sm btn-icon-mobile" aria-label="Keluar" title="Keluar">
@@ -174,6 +178,7 @@
       <div class="tab-strip">
         <nav class="tab-bar" id="kasir-tab-bar" aria-label="Menu kasir">
           <button type="button" class="tab-btn active" data-kasir-tab="transaksi">Transaksi</button>
+          <button type="button" class="tab-btn" data-kasir-tab="riwayat">Riwayat</button>
           <button type="button" class="tab-btn" data-kasir-tab="kelola">Kelola tenant &amp; produk</button>
           <span class="tab-indicator" aria-hidden="true"></span>
         </nav>
@@ -227,36 +232,62 @@
             </div>
 
             <div class="payment-box">
-              <label for="payment-input" class="form-label">Uang diterima</label>
-              <div class="currency-input-wrap">
-                <span class="currency-prefix" aria-hidden="true">Rp</span>
-                <input
-                  type="text"
-                  id="payment-input"
-                  class="currency-input"
-                  inputmode="numeric"
-                  maxlength="12"
-                  placeholder="Ketik nominal uang"
-                  autocomplete="off"
-                />
-                <button
-                  type="button"
-                  id="payment-clear-btn"
-                  class="currency-clear hidden"
-                  aria-label="Kosongkan uang diterima"
-                >
-                  &times;
-                </button>
+              <div class="payment-method-group" role="group" aria-label="Metode pembayaran">
+                <button type="button" id="method-tunai-btn" class="method-btn active" data-pay-method="tunai" aria-pressed="true">Tunai</button>
+                <button type="button" id="method-qris-btn" class="method-btn" data-pay-method="qris" aria-pressed="false">QRIS</button>
               </div>
 
-              <div id="quick-cash-grid" class="quick-cash-grid" role="group" aria-label="Pilihan cepat nominal uang"></div>
+              <div id="cash-payment-panel">
+                <label for="payment-input" class="form-label">Uang diterima</label>
+                <div class="currency-input-wrap">
+                  <span class="currency-prefix" aria-hidden="true">Rp</span>
+                  <input
+                    type="text"
+                    id="payment-input"
+                    class="currency-input"
+                    inputmode="numeric"
+                    maxlength="12"
+                    placeholder="Ketik nominal uang"
+                    autocomplete="off"
+                  />
+                  <button
+                    type="button"
+                    id="payment-clear-btn"
+                    class="currency-clear hidden"
+                    aria-label="Kosongkan uang diterima"
+                  >
+                    &times;
+                  </button>
+                </div>
 
-              <div id="change-display" class="change-box">
-                <span id="change-label" class="change-label">Kembalian</span>
-                <strong id="change-amount" class="change-amount">Rp 0</strong>
+                <div id="quick-cash-grid" class="quick-cash-grid" role="group" aria-label="Pilihan cepat nominal uang"></div>
+
+                <div id="change-display" class="change-box">
+                  <span id="change-label" class="change-label">Kembalian</span>
+                  <strong id="change-amount" class="change-amount">Rp 0</strong>
+                </div>
+                <div id="large-change-warning" class="large-change-warning hidden">
+                  Kembalian besar. Cek lagi nominal uang diterima.
+                </div>
               </div>
-              <div id="large-change-warning" class="large-change-warning hidden">
-                Kembalian besar. Cek lagi nominal uang diterima.
+
+              <div id="qris-payment-panel" class="qris-payment-panel hidden">
+                <div class="qris-actions-row">
+                  <button type="button" id="qris-show-qr-btn" class="btn btn-outline btn-sm hidden">Tampilkan QRIS</button>
+                  <button type="button" id="qris-photo-btn" class="btn btn-outline btn-sm">Foto bukti</button>
+                  <input type="file" id="qris-photo-input" accept="image/*" capture="environment" class="hidden" />
+                </div>
+
+                <div id="qris-photo-preview-box" class="qris-preview-box hidden">
+                  <img id="qris-photo-preview-img" class="qris-preview-img" alt="Pratinjau foto bukti QRIS" />
+                  <div class="qris-preview-meta">
+                    <span id="qris-photo-info" class="qris-photo-info">Foto siap dikirim</span>
+                    <div class="qris-preview-btns">
+                      <button type="button" id="qris-photo-retake-btn" class="btn-text-action">Ulangi</button>
+                      <button type="button" id="qris-photo-delete-btn" class="btn-text-action text-danger">Hapus</button>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <button type="button" id="pay-submit-btn" class="btn btn-bayar btn-block" disabled>
@@ -293,6 +324,10 @@
           </svg>
         </button>
       </div>
+    </div>
+
+    <div id="kasir-tab-riwayat" class="container hidden">
+      <div id="kasir-riwayat-container"></div>
     </div>
 
     <div id="kasir-tab-kelola" class="container hidden">

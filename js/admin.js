@@ -11,16 +11,24 @@ const AdminView = (() => {
     recap: {
       totalPesanan: 0,
       totalUangMasuk: 0,
+      totalTunai: 0,
+      totalQris: 0,
       uangKasirIkhwan: 0,
+      tunaiKasirIkhwan: 0,
+      qrisKasirIkhwan: 0,
       uangKasirAkhwat: 0,
+      tunaiKasirAkhwat: 0,
+      qrisKasirAkhwat: 0,
       pesananIkhwan: 0,
       pesananAkhwat: 0,
+      dibatalkan: { jumlah: 0, totalUang: 0, olehKasir: 0, olehAdmin: 0 },
       perTenant: [],
       diperbaruiPada: ""
     },
     transactions: [],
     activeTab: "rekap",
     rekapFilterArea: "semua",
+    txFilterStatus: "semua",
     txSearchQuery: "",
     initializedEvents: false
   };
@@ -41,14 +49,22 @@ const AdminView = (() => {
     state.recap = {
       totalPesanan: 0,
       totalUangMasuk: 0,
+      totalTunai: 0,
+      totalQris: 0,
       uangKasirIkhwan: 0,
+      tunaiKasirIkhwan: 0,
+      qrisKasirIkhwan: 0,
       uangKasirAkhwat: 0,
+      tunaiKasirAkhwat: 0,
+      qrisKasirAkhwat: 0,
       pesananIkhwan: 0,
       pesananAkhwat: 0,
+      dibatalkan: { jumlah: 0, totalUang: 0, olehKasir: 0, olehAdmin: 0 },
       perTenant: [],
       diperbaruiPada: ""
     };
     state.rekapFilterArea = "semua";
+    state.txFilterStatus = "semua";
     state.txSearchQuery = "";
   }
 
@@ -197,18 +213,60 @@ const AdminView = (() => {
             <span class="summary-label">Kasir Ikhwan</span>
             <strong class="summary-value">${formatRupiah(r.uangKasirIkhwan)}</strong>
             <span class="summary-meta">${r.pesananIkhwan || 0} pesanan</span>
+            <div class="summary-breakdown">
+              <div class="summary-breakdown-item">
+                <span class="summary-breakdown-label">Tunai (fisik)</span>
+                <strong class="summary-breakdown-val">${formatRupiah(r.tunaiKasirIkhwan || 0)}</strong>
+              </div>
+              <div class="summary-breakdown-item">
+                <span class="summary-breakdown-label">QRIS (rekening)</span>
+                <strong class="summary-breakdown-val">${formatRupiah(r.qrisKasirIkhwan || 0)}</strong>
+              </div>
+            </div>
           </article>
           <article class="summary-card akhwat">
             <span class="summary-label">Kasir Akhwat</span>
             <strong class="summary-value">${formatRupiah(r.uangKasirAkhwat)}</strong>
             <span class="summary-meta">${r.pesananAkhwat || 0} pesanan</span>
+            <div class="summary-breakdown">
+              <div class="summary-breakdown-item">
+                <span class="summary-breakdown-label">Tunai (fisik)</span>
+                <strong class="summary-breakdown-val">${formatRupiah(r.tunaiKasirAkhwat || 0)}</strong>
+              </div>
+              <div class="summary-breakdown-item">
+                <span class="summary-breakdown-label">QRIS (rekening)</span>
+                <strong class="summary-breakdown-val">${formatRupiah(r.qrisKasirAkhwat || 0)}</strong>
+              </div>
+            </div>
           </article>
           <article class="summary-card total">
             <span class="summary-label">Total masuk</span>
             <strong class="summary-value">${formatRupiah(r.totalUangMasuk)}</strong>
             <span class="summary-meta">${r.totalPesanan || 0} pesanan aktif</span>
+            <div class="summary-breakdown">
+              <div class="summary-breakdown-item">
+                <span class="summary-breakdown-label">Total Tunai</span>
+                <strong class="summary-breakdown-val">${formatRupiah(r.totalTunai || 0)}</strong>
+              </div>
+              <div class="summary-breakdown-item">
+                <span class="summary-breakdown-label">Total QRIS</span>
+                <strong class="summary-breakdown-val">${formatRupiah(r.totalQris || 0)}</strong>
+              </div>
+            </div>
           </article>
         </div>
+        ${
+          r.dibatalkan && r.dibatalkan.jumlah > 0
+            ? `<div class="rekap-cancelled-note">
+                <span>Dibatalkan: <strong>${r.dibatalkan.jumlah} pesanan</strong>, <strong>${formatRupiah(
+                r.dibatalkan.totalUang || 0
+              )}</strong> (oleh kasir: ${r.dibatalkan.olehKasir || 0}, oleh admin: ${
+                r.dibatalkan.olehAdmin || 0
+              })</span>
+                <button type="button" id="rekap-view-cancelled-btn" class="btn-text-action text-aksen">Lihat</button>
+              </div>`
+            : ""
+        }
       </div>
 
       <div class="admin-section">
@@ -293,6 +351,14 @@ const AdminView = (() => {
     if (copyBtn) {
       copyBtn.addEventListener("click", () => copyWhatsAppRecap(filteredTenants));
     }
+
+    const viewCancelledBtn = document.getElementById("rekap-view-cancelled-btn");
+    if (viewCancelledBtn) {
+      viewCancelledBtn.addEventListener("click", () => {
+        state.txFilterStatus = "batal";
+        switchTab("transaksi");
+      });
+    }
   }
 
   async function copyWhatsAppRecap(filteredTenants) {
@@ -311,12 +377,23 @@ const AdminView = (() => {
       `Filter: ${filterLabel}`,
       ``,
       `*UANG PER KASIR (AKTIF)*`,
-      `- Kasir Ikhwan (${r.pesananIkhwan} pesanan): ${formatRupiah(r.uangKasirIkhwan)}`,
-      `- Kasir Akhwat (${r.pesananAkhwat} pesanan): ${formatRupiah(r.uangKasirAkhwat)}`,
-      `- Total (${r.totalPesanan} pesanan): *${formatRupiah(r.totalUangMasuk)}*`,
-      ``,
-      `*PEMBAGIAN UANG TENANT*`
+      `- Kasir Ikhwan (${r.pesananIkhwan} pesanan): *${formatRupiah(r.uangKasirIkhwan)}*`,
+      `  Tunai (fisik): ${formatRupiah(r.tunaiKasirIkhwan || 0)} | QRIS: ${formatRupiah(r.qrisKasirIkhwan || 0)}`,
+      `- Kasir Akhwat (${r.pesananAkhwat} pesanan): *${formatRupiah(r.uangKasirAkhwat)}*`,
+      `  Tunai (fisik): ${formatRupiah(r.tunaiKasirAkhwat || 0)} | QRIS: ${formatRupiah(r.qrisKasirAkhwat || 0)}`,
+      `- Total keseluruhan (${r.totalPesanan} pesanan): *${formatRupiah(r.totalUangMasuk)}*`,
+      `  Total Tunai: ${formatRupiah(r.totalTunai || 0)} | Total QRIS: ${formatRupiah(r.totalQris || 0)}`
     ];
+
+    if (r.dibatalkan && r.dibatalkan.jumlah > 0) {
+      lines.push(
+        `- Dibatalkan: ${r.dibatalkan.jumlah} pesanan, ${formatRupiah(
+          r.dibatalkan.totalUang || 0
+        )} (oleh kasir: ${r.dibatalkan.olehKasir || 0}, oleh admin: ${r.dibatalkan.olehAdmin || 0})`
+      );
+    }
+
+    lines.push(``, `*PEMBAGIAN UANG TENANT*`);
 
     if (filteredTenants.length === 0) {
       lines.push(`(Belum ada data tenant)`);
@@ -350,14 +427,34 @@ const AdminView = (() => {
   // TAB 2: TRANSAKSI & RESET DATA
   // ==========================================================================
 
+  function formatCancelNote(tx) {
+    const oleh = String(tx.batalOleh || "").trim().toLowerCase();
+    const pada = String(tx.batalPada || "").trim();
+    let actor = "";
+    if (oleh === "admin") {
+      actor = "dibatalkan oleh admin";
+    } else if (oleh === "ikhwan" || oleh === "akhwat") {
+      actor = `dibatalkan oleh kasir ${oleh}`;
+    } else {
+      actor = "dibatalkan";
+    }
+    return pada ? `${actor}, ${pada}` : actor;
+  }
+
   function renderTransaksiTab() {
     const container = document.getElementById("admin-tab-transaksi");
     if (!container) return;
 
+    const totalAll = state.transactions.length;
+    const totalAktif = state.transactions.filter((tx) => tx.status !== "batal").length;
+    const totalBatal = state.transactions.filter((tx) => tx.status === "batal").length;
+
     const q = state.txSearchQuery.toLowerCase();
     const filtered = state.transactions.filter((tx) => {
-      if (!q) return true;
-      return tx.no_pesanan.toLowerCase().includes(q);
+      if (state.txFilterStatus === "aktif" && tx.status === "batal") return false;
+      if (state.txFilterStatus === "batal" && tx.status !== "batal") return false;
+      if (q && !tx.no_pesanan.toLowerCase().includes(q)) return false;
+      return true;
     });
 
     container.innerHTML = `
@@ -365,7 +462,18 @@ const AdminView = (() => {
         <div class="section-head">
           <div class="section-head-copy">
             <h2 class="section-title">Semua transaksi</h2>
-            <p class="section-sub">${filtered.length} dari ${state.transactions.length} transaksi</p>
+            <p class="section-sub">${filtered.length} dari ${totalAll} transaksi</p>
+          </div>
+          <div class="filter-group" role="group" aria-label="Filter status transaksi">
+            <button type="button" class="btn btn-sm ${
+              state.txFilterStatus === "semua" ? "btn-primary" : "btn-outline"
+            }" data-admin-tx-filter="semua">Semua (${totalAll})</button>
+            <button type="button" class="btn btn-sm ${
+              state.txFilterStatus === "aktif" ? "btn-primary" : "btn-outline"
+            }" data-admin-tx-filter="aktif">Aktif (${totalAktif})</button>
+            <button type="button" class="btn btn-sm ${
+              state.txFilterStatus === "batal" ? "btn-primary" : "btn-outline"
+            }" data-admin-tx-filter="batal">Dibatalkan (${totalBatal})</button>
           </div>
           <div class="admin-search">
             <span class="search-icon" aria-hidden="true">
@@ -387,6 +495,7 @@ const AdminView = (() => {
                 <th>No. pesanan</th>
                 <th>Waktu</th>
                 <th>Kasir</th>
+                <th>Metode</th>
                 <th class="text-right">Total</th>
                 <th>Status</th>
                 <th class="text-right">Aksi</th>
@@ -395,41 +504,63 @@ const AdminView = (() => {
             <tbody>
               ${
                 filtered.length === 0
-                  ? '<tr><td colspan="6" class="empty-state">Tidak ada transaksi ditemukan.</td></tr>'
+                  ? '<tr><td colspan="7" class="empty-state">Tidak ada transaksi ditemukan.</td></tr>'
                   : filtered
-                      .map(
-                        (tx) => `
-                      <tr class="${tx.status === "batal" ? "row-muted" : ""}">
-                        <td data-label="No. pesanan"><strong>${escapeHtml(tx.no_pesanan)}</strong></td>
+                      .map((tx) => {
+                        const isBatal = tx.status === "batal";
+                        const metodeLabel = tx.metode === "qris" ? "QRIS" : "Tunai";
+                        const hasPhoto = tx.metode === "qris" && (tx.hasBukti || tx.bukti);
+                        const notesText = tx.catatan || tx.diubah || "";
+                        const editedTag = notesText
+                          ? ` <span class="history-edited-tag" title="${escapeHtml(notesText)}">diubah</span>`
+                          : "";
+                        return `
+                      <tr class="${isBatal ? "row-muted" : ""}">
+                        <td data-label="No. pesanan"><strong>${escapeHtml(tx.no_pesanan)}</strong>${editedTag}</td>
                         <td data-label="Waktu">${escapeHtml(tx.waktu)}</td>
                         <td data-label="Kasir" class="area-cell">${
                           tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"
                         }</td>
+                        <td data-label="Metode">${metodeLabel}</td>
                         <td data-label="Total" class="text-right"><strong>${formatRupiah(
                           tx.total
                         )}</strong></td>
-                        <td data-label="Status">${
-                          tx.status === "batal"
-                            ? '<span class="status-badge status-batal">Batal</span>'
-                            : '<span class="status-badge status-aktif">Aktif</span>'
-                        }</td>
+                        <td data-label="Status">
+                          ${
+                            isBatal
+                              ? `<div class="tx-status-cell">
+                                  <span class="status-badge status-batal">Batal</span>
+                                  <span class="tx-cancel-note">${escapeHtml(formatCancelNote(tx))}</span>
+                                </div>`
+                              : '<span class="status-badge status-aktif">Aktif</span>'
+                          }
+                        </td>
                         <td data-label="Aksi" class="text-right">
                           <div class="manage-row-actions" style="justify-content:flex-end;">
+                            ${
+                              hasPhoto
+                                ? `<button type="button" class="btn-text-action text-aksen" data-admin-tx-photo="${escapeHtml(
+                                    tx.no_pesanan
+                                  )}">Lihat foto</button>`
+                                : ""
+                            }
                             <button type="button" class="btn-text-action" data-admin-tx-detail="${escapeHtml(
                               tx.no_pesanan
                             )}">Rincian</button>
                             ${
-                              tx.status === "aktif"
-                                ? `<button type="button" class="btn-text-action text-danger" data-admin-tx-cancel="${escapeHtml(
+                              isBatal
+                                ? `<button type="button" class="btn-text-action text-aksen" data-admin-tx-restore="${escapeHtml(
+                                    tx.no_pesanan
+                                  )}">Kembalikan</button>`
+                                : `<button type="button" class="btn-text-action text-danger" data-admin-tx-cancel="${escapeHtml(
                                     tx.no_pesanan
                                   )}">Batalkan</button>`
-                                : ""
                             }
                           </div>
                         </td>
                       </tr>
-                    `
-                      )
+                    `;
+                      })
                       .join("")
               }
             </tbody>
@@ -443,6 +574,13 @@ const AdminView = (() => {
         <button type="button" id="admin-reset-data-btn" class="btn btn-danger">Reset semua data transaksi</button>
       </div>
     `;
+
+    container.querySelectorAll("[data-admin-tx-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.txFilterStatus = btn.dataset.adminTxFilter;
+        renderTransaksiTab();
+      });
+    });
 
     const searchInput = document.getElementById("admin-tx-search");
     if (searchInput) {
@@ -458,6 +596,10 @@ const AdminView = (() => {
       });
     }
 
+    container.querySelectorAll("[data-admin-tx-photo]").forEach((btn) => {
+      btn.addEventListener("click", () => openTxPhotoModal(btn.dataset.adminTxPhoto));
+    });
+
     container.querySelectorAll("[data-admin-tx-detail]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const tx = state.transactions.find((t) => t.no_pesanan === btn.dataset.adminTxDetail);
@@ -469,9 +611,43 @@ const AdminView = (() => {
       btn.addEventListener("click", () => confirmCancelTx(btn.dataset.adminTxCancel));
     });
 
+    container.querySelectorAll("[data-admin-tx-restore]").forEach((btn) => {
+      btn.addEventListener("click", () => confirmRestoreTx(btn.dataset.adminTxRestore));
+    });
+
     const resetBtn = document.getElementById("admin-reset-data-btn");
     if (resetBtn) {
       resetBtn.addEventListener("click", openResetStep1Modal);
+    }
+  }
+
+  async function openTxPhotoModal(noPesanan) {
+    openModal({
+      title: `Foto bukti ${noPesanan}`,
+      bodyHtml: `
+        <div id="admin-photo-wrap" class="qris-modal-img-wrap">
+          <div class="skeleton skeleton-box" style="width:100%;height:220px;"></div>
+          <p class="text-muted" style="margin:0;font-size:13px;">Mengambil foto dari Google Drive...</p>
+        </div>
+      `,
+      footerButtons: [{ label: "Tutup", className: "btn btn-primary", isPrimary: true, onClick: () => closeModal() }]
+    });
+
+    try {
+      const res = await api("getBukti", { no_pesanan: noPesanan });
+      const wrap = document.getElementById("admin-photo-wrap");
+      if (!wrap) return;
+      if (res && res.dataUrl) {
+        wrap.innerHTML = `<img src="${escapeHtml(res.dataUrl)}" class="bukti-modal-img" alt="Foto bukti ${escapeHtml(noPesanan)}" />`;
+      } else {
+        wrap.innerHTML = '<p class="text-danger" style="margin:0;">Foto bukti tidak ditemukan.</p>';
+      }
+    } catch (err) {
+      const wrap = document.getElementById("admin-photo-wrap");
+      if (!wrap) return;
+      wrap.innerHTML = `<p class="text-danger" style="margin:0;">${escapeHtml(
+        err.message || "Gagal memuat foto bukti. Periksa koneksi lalu coba lagi."
+      )}</p>`;
     }
   }
 
@@ -496,6 +672,14 @@ const AdminView = (() => {
       )
       .join("");
 
+    const rawCatatan = String(tx.catatan || tx.diubah || "").trim();
+    const noteEntries = rawCatatan
+      ? rawCatatan
+          .split(" ; ")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
     openModal({
       title: `Rincian ${tx.no_pesanan}`,
       bodyHtml: `
@@ -503,10 +687,23 @@ const AdminView = (() => {
           <div class="receipt-line"><span>Kasir</span><span>${
             tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"
           }</span></div>
+          <div class="receipt-line"><span>Metode</span><span>${
+            tx.metode === "qris" ? "QRIS" : "Tunai"
+          }</span></div>
           <div class="receipt-line"><span>Waktu</span><span>${escapeHtml(tx.waktu)}</span></div>
           <div class="receipt-line"><span>Status</span><span class="status-badge ${
             tx.status === "batal" ? "status-batal" : "status-aktif"
           }">${tx.status === "batal" ? "Batal" : "Aktif"}</span></div>
+          ${
+            noteEntries.length > 0
+              ? `<div class="tx-history-notes">
+                  <div class="tx-history-notes-label">Riwayat catatan</div>
+                  <ul class="tx-history-notes-list">
+                    ${noteEntries.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}
+                  </ul>
+                </div>`
+              : ""
+          }
         </div>
         <div class="table-surface">
           <table class="data-table responsive-table">
@@ -557,6 +754,38 @@ const AdminView = (() => {
               showToast(err.message || "Gagal membatalkan. Periksa koneksi lalu coba lagi.", "error");
               btn.disabled = false;
               btn.textContent = "Batalkan transaksi";
+            }
+          }
+        }
+      ]
+    });
+  }
+
+  function confirmRestoreTx(noPesanan) {
+    openModal({
+      title: `Kembalikan pesanan ${noPesanan}?`,
+      bodyHtml: "<p>Pesanan akan dihitung lagi di rekap.</p>",
+      footerButtons: [
+        { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
+        {
+          label: "Kembalikan",
+          className: "btn btn-primary",
+          isPrimary: true,
+          onClick: async (btn) => {
+            setModalBusy(true);
+            btn.disabled = true;
+            btn.textContent = "Mengembalikan...";
+            try {
+              const data = await api("restoreTransaction", { no_pesanan: noPesanan });
+              applyAdminData(data);
+              setModalBusy(false);
+              closeModal();
+              showToast(`Pesanan ${noPesanan} dikembalikan`, "success");
+            } catch (err) {
+              setModalBusy(false);
+              showToast(err.message || "Gagal mengembalikan. Periksa koneksi lalu coba lagi.", "error");
+              btn.disabled = false;
+              btn.textContent = "Kembalikan";
             }
           }
         }
