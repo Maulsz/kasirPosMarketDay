@@ -2291,6 +2291,18 @@ textarea:focus-visible {
   margin-left: auto;
 }
 
+.bulk-delete-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 639px) {
+  .bulk-delete-bar .btn {
+    width: 100%;
+  }
+}
+
 .tx-status-cell {
   display: inline-flex;
   flex-direction: column;

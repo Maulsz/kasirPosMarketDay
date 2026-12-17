@@ -16,18 +16,20 @@ Aplikasi Point of Sale (POS) berbasis web statis (HTML, CSS, JavaScript murni) d
    - Setiap kasir memiliki tab **Riwayat** untuk melihat seluruh transaksi miliknya sendiri (kasir Ikhwan hanya melihat `IKH-`, kasir Akhwat hanya `AKH-`), dilengkapi pencarian nomor pesanan dan filter **Semua / Aktif / Batal**.
    - **Edit transaksi**: hanya untuk pesanan berstatus `aktif` milik kasir tersebut. Item yang sudah ada pada transaksi mempertahankan snapshot harga dan nama lama dari `Detail` (produk yang sudah dihapus dari master boleh dikurangi/dibuang, tetapi tidak boleh ditambah qty-nya); item baru memakai harga terkini server dari area kasir tersebut. Metode pembayaran (`tunai`/`qris`) tidak dapat diubah.
    - **Hapus & Kembalikan transaksi**: kasir hanya boleh menghapus (membatalkan) pesanan miliknya sendiri. Menghapus mengubah status menjadi `batal` tanpa menghilangkan baris Sheet atau foto Drive. **Hanya Admin** yang dapat mengembalikan transaksi berstatus `batal` kembali menjadi `aktif` (`restoreTransaction`), sehingga pesanan dihitung lagi di rekap dan dapat diedit kembali oleh kasir.
+   - **Hapus permanen (dua langkah, khusus Admin)**: pesanan harus berstatus `batal` terlebih dahulu sebelum dapat dihapus permanen satu per satu (`deleteTransaction`) atau massal lewat filter Dibatalkan (`deleteCancelledTransactions` + ketik `"HAPUS"`). Penghapusan permanen membuang baris dari tab `Transaksi` & `Detail`, memindahkan foto bukti di Google Drive ke **Sampah** (`setTrashed(true)`), serta mencatat jejaknya ke tab **`Log`**.
+   - **Penomoran pesanan tidak dipakai ulang**: nomor urut pesanan per kasir disimpan di Script Properties (`LAST_ORDER_IKH` dan `LAST_ORDER_AKH`) sehingga penghapusan permanen tidak memundurkan nomor pesanan berikutnya (baru mulai dari `001` lagi setelah `resetData`).
    - **Format catatan riwayat (`diubah`)**: setiap aksi edit, batal, atau pengembalian **ditambahkan di belakang** isi lama dengan pemisah `" ; "` (maksimal 500 karakter, membuang entri tertua bila melebihi), berformat `{yyyy-MM-dd HH:mm:ss} | {aksi} oleh {peran}` (`aksi`: `diedit`, `batal`, `dikembalikan`).
    - Edit dan Hapus berjalan dengan *Optimistic UI* lewat antrean berurutan dan otomatis memperbarui ringkasan kasir serta rekap Admin.
 3. **Pemisahan Wilayah Kasir**
    - **Kasir Ikhwan** hanya melihat dan menerima pesanan produk dari tenant area `ikhwan`.
    - **Kasir Akhwat** hanya melihat dan menerima pesanan produk dari tenant area `akhwat`.
    - **Admin** memantau dan mengelola seluruh area.
-3. **Hapus Baris & Keamanan Riwayat Transaksi**
+4. **Hapus Baris Master & Keamanan Riwayat Transaksi**
    - Di menu Kelola Tenant & Produk, setiap baris hanya punya dua tombol: **Edit** dan **Hapus** (dengan jendela **Urungkan** 5 detik).
    - Menekan **Hapus** benar-benar menghapus baris dari Google Sheets (dari baris paling bawah ke atas di dalam `LockService`).
    - Riwayat transaksi tetap aman karena tab `Detail` menyimpan **salinan teks** `nama_tenant`, `nama_produk`, dan `harga` saat transaksi terjadi.
    - Penghitung ID (`NEXT_TENANT_NO` & `NEXT_PRODUCT_NO` di Script Properties) terus naik dan tidak pernah dipakai ulang atau direset, sehingga ID tenant/produk lama di `Detail` tidak akan bertabrakan dengan item baru.
-4. **Pembagian Uang per Kasir (Tunai vs QRIS) & per Tenant**
+5. **Pembagian Uang per Kasir (Tunai vs QRIS) & per Tenant**
    - Header Kasir memisahkan **Uang di kasir** (hanya transaksi **Tunai** aktif) dan **QRIS** (transaksi QRIS aktif).
    - Rekap Admin memecah pemasukan tiap kasir dan total keseluruhan menjadi **Tunai** (uang fisik di tangan kasir), **QRIS** (masuk rekening), dan **Total** (termasuk saat disalin ke WhatsApp), sementara rekap per tenant tetap berupa satu angka gabungan. Admin juga dapat melihat pratinjau **Foto bukti** transaksi QRIS secara privat lewat modal.
    - Rekap Admin dibangun dari tab `Detail` dan `Transaksi` berstatus `aktif` (pesanan `batal` tidak dihitung).
@@ -43,14 +45,15 @@ Aplikasi Point of Sale (POS) berbasis web statis (HTML, CSS, JavaScript murni) d
 | Input Transaksi, Pembayaran Tunai/QRIS, & Foto Bukti | Ya (`IKH-`, area Ikhwan) | Ya (`AKH-`, area Akhwat) | Tidak |
 | Lihat, Edit, & Hapus (Batal) Riwayat Sendiri | Ya (`IKH-`) | Ya (`AKH-`) | Tidak |
 | Kembalikan Transaksi Dibatalkan (`restoreTransaction`) | Tidak | Tidak | Ya |
+| Hapus Permanen Transaksi Batal (`deleteTransaction` / massal) | Tidak | Tidak | Ya |
 | Lihat Ringkasan Kasir Sendiri | Ya | Ya | Ya (semua kasir) |
 | Tambah / Edit / Hapus Tenant & Produk | Ya (**khusus area Ikhwan**) | Ya (**khusus area Akhwat**) | Ya (**semua area**) |
 | Lihat Rekap Keuangan (Tunai/QRIS) & Salin Rekap WA | Tidak | Tidak | Ya |
-| Lihat Foto Bukti QRIS (`getBukti`), Batalkan/Kembalikan Transaksi & Reset | Tidak | Tidak | Ya |
+| Lihat Foto Bukti QRIS (`getBukti`), Batalkan/Kembalikan/Hapus Permanen & Reset | Tidak | Tidak | Ya |
 
 ---
 
-## 3. Struktur Folder & Google Sheets (4 Tab)
+## 3. Struktur Folder & Google Sheets (5 Tab)
 
 ### Struktur Folder
 ```text
@@ -76,6 +79,8 @@ Pembacaan dan penulisan di `Code.gs` menggunakan pemetaan nama header (`getColum
 3. **`Transaksi`**: `no_pesanan` | `waktu` | `kasir` | `metode` (`tunai`/`qris`) | `total` | `bayar` | `kembalian` | `status` (`aktif`/`batal`) | `bukti` (link Google Drive) | `diubah` (catatan waktu & pelaku edit/batal)
 4. **`Detail`**: `no_pesanan` | `id_tenant` | `nama_tenant` | `id_produk` | `nama_produk` | `harga` | `qty` | `subtotal`
    - Kolom `nama_tenant`, `nama_produk`, dan `harga` disimpan sebagai **teks/angka tetap** (bukan rumus) agar catatan penjualan tidak berubah walau tenant/produk diedit atau dihapus.
+5. **`Log`**: `waktu` | `aksi` | `no_pesanan` | `kasir` | `metode` | `total` | `oleh` | `keterangan`
+   - Menyimpan jejak audit penghapusan permanen (`aksi = "hapus_permanen"`, `oleh = "admin"`, `keterangan` berisi riwayat `diubah` + status foto). Tab `Log` berwarna abu-abu `#52615C` dan **tidak dihapus oleh `resetData`**; bila ingin membersihkan log setelah uji coba sebelum hari-H, hapus baris data (mulai baris 2 ke bawah) secara manual langsung di Google Sheets.
 
 ---
 
@@ -96,7 +101,8 @@ Pembacaan dan penulisan di `Code.gs` menggunakan pemetaan nama header (`getColum
 ### Folder Foto Bukti, Privasi, & Reset Data
 - Foto bukti QRIS diunggah oleh backend ke folder Google Drive bernama **`Bukti Transaksi Market Day`** dengan penamaan `{no_pesanan}_{yyyyMMdd-HHmmss}.jpg` (ID folder otomatis disimpan di Script Properties `BUKTI_FOLDER_ID`).
 - Seluruh file foto bersifat **PRIVAT** (tidak dibagikan lewat link publik). Saat Admin menekan tombol **Lihat foto**, backend mengambil bytes file lewat `DriveApp` dan mengirimkannya sebagai *data URL* ke aplikasi Admin.
-- Menjalankan **Batalkan** transaksi atau **Reset data** menghapus/mengubah baris di Google Sheets, **tetapi tidak menghapus file foto di folder Google Drive** dan tidak menurunkan penghitung ID (`NEXT_TENANT_NO`, `NEXT_PRODUCT_NO`).
+- Menjalankan **Batalkan** transaksi tidak menghapus foto. Menjalankan **Hapus permanen** (`deleteTransaction` / `deleteCancelledTransactions`) memindahkan foto bukti transaksi tersebut ke **Sampah Google Drive** (`setTrashed(true)`), dan kegagalan memindahkan foto tidak menggagalkan penghapusan baris transaksi.
+- Menjalankan **Reset data** menghapus seluruh baris `Transaksi` & `Detail` serta mengosongkan `LAST_ORDER_IKH` dan `LAST_ORDER_AKH` (penomoran pesanan mulai `001` lagi), **tetapi tidak menghapus tab `Log`, file foto di Google Drive, dan tidak menurunkan penghitung ID** (`NEXT_TENANT_NO`, `NEXT_PRODUCT_NO`).
 
 ### Ringkasan Lokasi Konfigurasi
 | Yang Diatur | Lokasi File / Menu | Keterangan |
@@ -104,7 +110,7 @@ Pembacaan dan penulisan di `Code.gs` menggunakan pemetaan nama header (`getColum
 | `SPREADSHEET_ID`, `NAMA_EVENT`, batas percobaan login | Bagian `KONFIGURASI` di atas [`Code.gs`](Code.gs) | Kosongkan `SPREADSHEET_ID` jika script dibuat dari *Extensions > Apps Script* di dalam spreadsheet. |
 | Link Web App Apps Script (`API_URL`), `BUKTI_QRIS_WAJIB`, `QRIS_IMAGE` | [`js/config.js`](js/config.js) | Atur `BUKTI_QRIS_WAJIB` (`true`/`false`) dan path gambar QR statis per kasir (opsional). |
 | Password (`PASS_IKHWAN`, `PASS_AKHWAT`, `PASS_ADMIN`) | Apps Script > **Project Settings > Script Properties** | Ketiganya wajib diisi dan **harus berbeda** satu sama lain. |
-| Penghitung ID & Folder Drive (`NEXT_TENANT_NO`, `NEXT_PRODUCT_NO`, `BUKTI_FOLDER_ID`) | Apps Script > **Project Settings > Script Properties** | Dikelola otomatis oleh server dan tidak pernah diturunkan atau direset. |
+| Penghitung & Folder (`NEXT_TENANT_NO`, `NEXT_PRODUCT_NO`, `LAST_ORDER_IKH`, `LAST_ORDER_AKH`, `BUKTI_FOLDER_ID`) | Apps Script > **Project Settings > Script Properties** | Dikelola otomatis oleh server; `LAST_ORDER_*` menjaga nomor pesanan tidak mundur saat transaksi dihapus permanen. |
 
 ### Memperbaiki Rumus Manual
 Jika Anda pernah menyisipkan baris produk secara manual langsung di Google Sheets, jalankan fungsi **`perbaikiRumusProduk`** di editor Apps Script (atau jalankan ulang `setupSheets`) untuk mengisi ulang rumus VLOOKUP `nama_tenant`.
@@ -133,14 +139,16 @@ Semua request POST memakai `Content-Type: text/plain;charset=utf-8` dengan body 
 | `getAdminData` | POST | Admin | - | `{ config, tenants, products, recap, transactions }` |
 | `cancelTransaction` | POST | Kasir/Admin | `{ no_pesanan }` | Kasir: `{ no_pesanan, status, diubah, summary }`; Admin: data admin terbaru |
 | `restoreTransaction` | POST | Admin | `{ no_pesanan }` | Data admin terbaru (`batal` -> `aktif`) |
-| `resetData` | POST | Admin | `{ confirmText: "RESET" }` | Data admin terbaru |
+| `deleteTransaction` | POST | Admin | `{ no_pesanan }` | Data admin terbaru + `foto` (`dipindah ke sampah`/`tidak ada foto`/`gagal dipindah`) |
+| `deleteCancelledTransactions` | POST | Admin | `{ confirmText: "HAPUS" }` | Data admin terbaru + `jumlah` |
+| `resetData` | POST | Admin | `{ confirmText: "RESET" }` | Data admin terbaru (juga mengosongkan `LAST_ORDER_IKH`/`AKH`) |
 
 ---
 
 ## 6. Checklist Verifikasi Visual Google Sheets
 
 Setelah menjalankan `setupSheets` di editor Apps Script, buka spreadsheet dan periksa poin berikut:
-- [ ] Keempat tab (`Tenant`, `Produk`, `Transaksi`, `Detail`) terbuat dengan warna tab hijau (`Tenant`, `Produk`) dan biru tinta (`Transaksi`, `Detail`).
+- [ ] Kelima tab (`Tenant`, `Produk`, `Transaksi`, `Detail`, `Log`) terbuat dengan warna tab hijau (`Tenant`, `Produk`), biru tinta (`Transaksi`, `Detail`), dan abu-abu (`Log`).
 - [ ] Baris 1 pada setiap tab memiliki latar hijau tua `#0F5C4D`, teks putih tebal, tinggi 32px, dan dibekukan (*frozen*).
 - [ ] Baris data (sampai baris 1000) berselang-seling putih `#FFFFFF` dan hijau sangat muda `#F1F5F3` dengan border tipis `#D5DDD9`.
 - [ ] Kolom `harga`, `total`, `bayar`, `kembalian`, dan `subtotal` berformat `"Rp"#,##0` dan rata kanan; `qty` berformat `0`.
@@ -171,11 +179,13 @@ Setelah menjalankan `setupSheets` di editor Apps Script, buka spreadsheet dan pe
    - Edit pesanan **Tunai** (ubah qty, hapus item, tambah produk, ubah uang diterima) dan edit pesanan **QRIS** (cek metode tetap QRIS, `bayar = total`, `kembalian = 0`, foto bukti tetap ada). Pastikan pesanan berubah instan (*Menyimpan...*), tanda `diubah` muncul di kasir & tab Transaksi Admin, dan angka rekap Admin cocok dengan hitungan manual.
    - Putuskan koneksi internet lalu coba **Edit** atau **Hapus** pesanan di tab Riwayat: tampil toast gagal dengan tombol **Coba lagi** dan data di layar kembali seperti semula (*rollback*).
    - **Hapus** pesanan di tab Riwayat: pastikan baris di Sheet berstatus `batal` (tidak hilang), kolom `diubah` terisi `... | batal oleh ...`, pesanan keluar dari ringkasan kasir serta rekap Admin, dan pesanan baru berikutnya tetap melanjutkan nomor urut terakhir.
-4. **Kembalikan Transaksi Dibatalkan (Admin)**
-   - Kasir membatalkan satu pesanan miliknya di tab **Riwayat** (cek rekap Admin berkurang dan muncul baris info `"Dibatalkan: N pesanan, Rp X (oleh kasir: n, oleh admin: m)"` di tab **Rekap**).
-   - Admin menekan tombol **Lihat** pada baris info dibatalkan (atau memilih filter **Dibatalkan (N)** di tab **Transaksi**): baris tampil redup dengan keterangan `"dibatalkan oleh kasir ..., ..."`.
+4. **Kembalikan & Hapus Permanen Transaksi Dibatalkan (Admin)**
+   - Kasir membatalkan satu pesanan miliknya (misal QRIS berfoto bukti) di tab **Riwayat** (cek rekap Admin berkurang dan muncul baris info `"Dibatalkan: N pesanan, Rp X (oleh kasir: n, oleh admin: m)"` di tab **Rekap**).
+   - Admin menekan tombol **Lihat** pada baris info dibatalkan (atau memilih filter **Dibatalkan (N)** di tab **Transaksi**): baris tampil redup dengan keterangan `"dibatalkan oleh kasir ..., ..."`, tombol **Kembalikan**, dan tombol **Hapus permanen** (baris aktif tidak punya tombol hapus permanen).
    - Admin membuka **Rincian** pesanan untuk memastikan riwayat catatan berurutan waktu tampil lengkap (dipisah `" ; "`).
-   - Admin menekan **Kembalikan** -> konfirmasi `"Kembalikan pesanan ...? Pesanan akan dihitung lagi di rekap."`: toast `"Pesanan ... dikembalikan"` muncul, status kembali aktif, foto bukti QRIS (jika ada) tetap tersedia, rekap kembali seperti semula (termasuk ikut tersalin di WA), dan kasir bisa memuat ulang **Riwayat** serta mengedit pesanan itu lagi.
+   - Uji **Kembalikan**: Admin menekan **Kembalikan** -> konfirmasi `"Kembalikan pesanan ...? Pesanan akan dihitung lagi di rekap."`: toast `"Pesanan ... dikembalikan"` muncul, status kembali aktif, foto bukti QRIS (jika ada) tetap tersedia, rekap kembali seperti semula (termasuk ikut tersalin di WA), dan kasir bisa memuat ulang **Riwayat** serta mengedit pesanan itu lagi.
+   - Uji **Hapus permanen satu pesanan**: Admin masuk ke filter **Dibatalkan (N)**, menekan **Hapus permanen** -> konfirmasi `"Hapus permanen pesanan ...?"`: toast `"Pesanan ... dihapus permanen"` muncul, baris hilang dari tab `Transaksi` & `Detail` Google Sheets, tercatat satu baris di tab **`Log`** (`aksi = hapus_permanen`), foto bukti masuk ke **Sampah Google Drive**, dan pesanan baru kasir berikutnya tetap melanjutkan nomor urut tertinggi (tidak mengulang nomor yang dihapus).
+   - Uji **Hapus massal**: pada filter **Dibatalkan** dengan `> 0` transaksi batal, klik **"Hapus semua yang dibatalkan (N)"** -> tombol konfirmasi tetap nonaktif sebelum mengetik persis `HAPUS` -> semua transaksi batal terhapus permanen dan baris Log tertulis sekaligus; bila filter Dibatalkan kosong tampil `"Tidak ada pesanan yang dibatalkan."`
 5. **Isolasi Wilayah Kasir**
    - Kasir Ikhwan hanya melihat tenant/produk area `ikhwan`, Kasir Akhwat hanya area `akhwat`. Request manual berisi produk area lain ditolak oleh server.
 6. **Hapus Permanen, Urungkan 5 Detik, & Rekap Tenant Terhapus**

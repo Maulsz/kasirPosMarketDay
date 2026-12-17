@@ -133,14 +133,18 @@ var SHEET_TENANT = 'Tenant';
 var SHEET_PRODUK = 'Produk';
 var SHEET_TRANSAKSI = 'Transaksi';
 var SHEET_DETAIL = 'Detail';
+var SHEET_LOG = 'Log';
 
 var HEADERS_TENANT = ['id', 'nama', 'area'];
 var HEADERS_PRODUK = ['id', 'id_tenant', 'nama_tenant', 'nama', 'harga'];
 var HEADERS_TRANSAKSI = ['no_pesanan', 'waktu', 'kasir', 'metode', 'total', 'bayar', 'kembalian', 'status', 'bukti', 'diubah'];
 var HEADERS_DETAIL = ['no_pesanan', 'id_tenant', 'nama_tenant', 'id_produk', 'nama_produk', 'harga', 'qty', 'subtotal'];
+var HEADERS_LOG = ['waktu', 'aksi', 'no_pesanan', 'kasir', 'metode', 'total', 'oleh', 'keterangan'];
 
 var PROP_NEXT_TENANT = 'NEXT_TENANT_NO';
 var PROP_NEXT_PRODUCT = 'NEXT_PRODUCT_NO';
+var PROP_LAST_ORDER_IKH = 'LAST_ORDER_IKH';
+var PROP_LAST_ORDER_AKH = 'LAST_ORDER_AKH';
 var PROP_BUKTI_FOLDER_ID = 'BUKTI_FOLDER_ID';
 var BUKTI_FOLDER_NAME = 'Bukti Transaksi Market Day';
 var MAX_BUKTI_BYTES = 1048576; // Maksimal 1 MB (1024 * 1024 byte)
@@ -317,12 +321,16 @@ function setupSheets() {
   var detailSheet = ensureSheetStructure_(ss, SHEET_DETAIL, HEADERS_DETAIL);
   formatSheetAppearance_(detailSheet, SHEET_DETAIL, HEADERS_DETAIL);
 
+  // 5. Tab Log
+  var logSheet = ensureSheetStructure_(ss, SHEET_LOG, HEADERS_LOG);
+  formatSheetAppearance_(logSheet, SHEET_LOG, HEADERS_LOG);
+
   // Pastikan penghitung ID monotonik sudah terinisialisasi dari data awal
   ensureSequenceFloor_(ss, PROP_NEXT_TENANT, 'T');
   ensureSequenceFloor_(ss, PROP_NEXT_PRODUCT, 'P');
 
   hapusCacheMaster();
-  Logger.log('Setup dan pemformatan 4 tab selesai.');
+  Logger.log('Setup dan pemformatan 5 tab selesai.');
 }
 
 /**
@@ -440,7 +448,12 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
   var dataRowCount = FORMAT_MAX_ROW - 1;
 
   // Warna tab
-  var tabColor = (sheetName === SHEET_TENANT || sheetName === SHEET_PRODUK) ? '#0F5C4D' : '#27364F';
+  var tabColor = '#27364F';
+  if (sheetName === SHEET_TENANT || sheetName === SHEET_PRODUK) {
+    tabColor = '#0F5C4D';
+  } else if (sheetName === SHEET_LOG) {
+    tabColor = '#52615C';
+  }
   sheet.setTabColor(tabColor);
 
   // Hapus banding lama agar tidak menumpuk saat dijalankan ulang
@@ -486,6 +499,9 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
     diubah: 210,
     no_pesanan: 110,
     waktu: 160,
+    aksi: 130,
+    oleh: 90,
+    keterangan: 320,
     harga: 115,
     total: 115,
     bayar: 115,
@@ -502,7 +518,7 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
     }
     var dataColRange = sheet.getRange(2, cIdx, dataRowCount, 1);
 
-    if (colKey === 'id' || colKey === 'id_tenant' || colKey === 'id_produk' || colKey === 'area' || colKey === 'kasir' || colKey === 'metode' || colKey === 'status' || colKey === 'no_pesanan' || colKey === 'waktu') {
+    if (colKey === 'id' || colKey === 'id_tenant' || colKey === 'id_produk' || colKey === 'area' || colKey === 'kasir' || colKey === 'metode' || colKey === 'status' || colKey === 'no_pesanan' || colKey === 'waktu' || colKey === 'aksi' || colKey === 'oleh') {
       dataColRange.setHorizontalAlignment('center');
     } else if (colKey === 'harga' || colKey === 'total' || colKey === 'bayar' || colKey === 'kembalian' || colKey === 'subtotal') {
       dataColRange.setHorizontalAlignment('right').setNumberFormat('"Rp"#,##0');
@@ -689,6 +705,10 @@ function doPost(e) {
         return handleCancelTransaction_(session, payload);
       case 'restoreTransaction':
         return handleRestoreTransaction_(session, payload);
+      case 'deleteTransaction':
+        return handleDeleteTransaction_(session, payload);
+      case 'deleteCancelledTransactions':
+        return handleDeleteCancelledTransactions_(session, payload);
       case 'resetData':
         return handleResetData_(session, payload);
       default:
@@ -996,9 +1016,31 @@ function buildBootstrapPayload_(role) {
   };
 }
 
+function getOrderPropKey_(role) {
+  return role === 'ikhwan' ? PROP_LAST_ORDER_IKH : PROP_LAST_ORDER_AKH;
+}
+
+function extractOrderNumber_(noPesanan, prefix) {
+  var s = String(noPesanan || '').trim();
+  if (s.indexOf(prefix) !== 0) return 0;
+  var numPart = parseInt(s.substring(prefix.length), 10);
+  return !isNaN(numPart) && numPart > 0 ? numPart : 0;
+}
+
+function updateLastOrderProp_(role, orderNum) {
+  if (!orderNum || orderNum <= 0) return;
+  var propKey = getOrderPropKey_(role);
+  var props = PropertiesService.getScriptProperties();
+  var current = parseInt(props.getProperty(propKey), 10);
+  if (isNaN(current) || current < 0) current = 0;
+  if (orderNum > current) {
+    props.setProperty(propKey, String(orderNum));
+  }
+}
+
 /**
  * Membaca transaksi milik kasir tertentu (diurutkan terbaru lebih dulu), rincian Detail,
- * nomor pesanan terakhir (termasuk transaksi batal), serta ringkasan aktif.
+ * nomor pesanan terakhir (maks antara Transaksi & Script Properties), serta ringkasan aktif.
  */
 function readCashierTransactionsAndSummary_(ss, role, limitCount) {
   var txSheet = ss.getSheetByName(SHEET_TRANSAKSI);
@@ -1006,6 +1048,10 @@ function readCashierTransactionsAndSummary_(ss, role, limitCount) {
   var prefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
 
   var lastOrderNumber = 0;
+  var propVal = parseInt(PropertiesService.getScriptProperties().getProperty(getOrderPropKey_(role)), 10);
+  if (!isNaN(propVal) && propVal > lastOrderNumber) {
+    lastOrderNumber = propVal;
+  }
   var jumlahPesanan = 0;
   var totalTunai = 0;
   var totalQris = 0;
@@ -1029,11 +1075,9 @@ function readCashierTransactionsAndSummary_(ss, role, limitCount) {
       var noPesanan = String(txRows[i][cNo] || '').trim();
       if (!noPesanan) continue;
 
-      if (noPesanan.indexOf(prefix) === 0) {
-        var numPart = parseInt(noPesanan.substring(prefix.length), 10);
-        if (!isNaN(numPart) && numPart > lastOrderNumber) {
-          lastOrderNumber = numPart;
-        }
+      var numPart = extractOrderNumber_(noPesanan, prefix);
+      if (numPart > lastOrderNumber) {
+        lastOrderNumber = numPart;
       }
 
       var kasir = String(txRows[i][cKasir] || '').trim().toLowerCase();
@@ -1288,11 +1332,13 @@ function handleSaveTransaction_(session, payload) {
     var detailColsCount = Math.max(detailSheet.getLastColumn(), HEADERS_DETAIL.length);
 
     // Cek idempotensi berdasarkan no_pesanan
+    var orderNumVal = extractOrderNumber_(noPesanan, expectedPrefix);
     var txLastRow = txSheet.getLastRow();
     if (txLastRow > 1 && txCol.no_pesanan) {
       var existingNumbers = txSheet.getRange(2, txCol.no_pesanan, txLastRow - 1, 1).getValues();
       for (var r = 0; r < existingNumbers.length; r++) {
         if (String(existingNumbers[r][0] || '').trim() === noPesanan) {
+          updateLastOrderProp_(role, orderNumVal);
           var existingStats = getCashierStatsAndRecent_(ss, role);
           return jsonOk_({
             duplicate: true,
@@ -1338,6 +1384,7 @@ function handleSaveTransaction_(session, payload) {
     var detailLastRow = detailSheet.getLastRow();
     detailSheet.getRange(detailLastRow + 1, 1, detailRows.length, detailColsCount).setValues(detailRows);
 
+    updateLastOrderProp_(role, orderNumVal);
     SpreadsheetApp.flush();
 
     var updatedStats = getCashierStatsAndRecent_(ss, role);
@@ -1820,6 +1867,13 @@ function handleUploadBukti_(session, payload) {
   }
 }
 
+function extractDriveFileId_(buktiLink) {
+  var raw = String(buktiLink || '').trim();
+  if (!raw) return '';
+  var idMatch = /\/d\/([a-zA-Z0-9_-]+)/.exec(raw) || /[?&]id=([a-zA-Z0-9_-]+)/.exec(raw);
+  return idMatch ? idMatch[1] : raw;
+}
+
 /**
  * Mengambil foto bukti dari Google Drive sebagai data URL base64 (khusus Admin)
  * tanpa membuka akses publik pada file Drive.
@@ -1864,8 +1918,7 @@ function handleGetBukti_(session, payload) {
     return jsonError_('Pesanan ' + noPesanan + ' belum memiliki foto bukti.');
   }
 
-  var idMatch = /\/d\/([a-zA-Z0-9_-]+)/.exec(buktiLink) || /[?&]id=([a-zA-Z0-9_-]+)/.exec(buktiLink);
-  var fileId = idMatch ? idMatch[1] : buktiLink;
+  var fileId = extractDriveFileId_(buktiLink);
   if (!fileId) {
     return jsonError_('Link foto bukti tidak valid.');
   }
@@ -2709,8 +2762,323 @@ function handleRestoreTransaction_(session, payload) {
 }
 
 /**
+ * Menghapus daftar nomor baris (1-based) secara efisien dari paling bawah ke atas,
+ * mengelompokkan baris-baris berurutan ke dalam satu panggilan deleteRows().
+ */
+function deleteRowIndicesGrouped_(sheet, rowIndices) {
+  if (!sheet || !rowIndices || rowIndices.length === 0) return;
+  var sorted = rowIndices.slice().sort(function (a, b) { return b - a; });
+  var dedup = [];
+  for (var i = 0; i < sorted.length; i++) {
+    if (i === 0 || sorted[i] !== sorted[i - 1]) {
+      dedup.push(sorted[i]);
+    }
+  }
+  var idx = 0;
+  while (idx < dedup.length) {
+    var endRow = dedup[idx];
+    var startRow = endRow;
+    while (idx + 1 < dedup.length && dedup[idx + 1] === startRow - 1) {
+      idx += 1;
+      startRow = dedup[idx];
+    }
+    var count = endRow - startRow + 1;
+    if (count > 1) {
+      sheet.deleteRows(startRow, count);
+    } else {
+      sheet.deleteRow(startRow);
+    }
+    idx += 1;
+  }
+}
+
+/**
+ * Memindahkan file foto bukti Drive ke Sampah secara aman tanpa membatalkan
+ * penghapusan transaksi apabila file tidak ditemukan atau gagal diakses.
+ */
+function trashBuktiFile_(buktiLink) {
+  var raw = String(buktiLink || '').trim();
+  if (!raw) return 'tidak ada foto';
+  var fileId = extractDriveFileId_(raw);
+  if (!fileId) return 'gagal dipindah';
+  try {
+    DriveApp.getFileById(fileId).setTrashed(true);
+    return 'dipindah ke sampah';
+  } catch (err) {
+    return 'gagal dipindah';
+  }
+}
+
+/**
+ * Memastikan tab Log tersedia sebelum mencatat jejak penghapusan permanen.
+ */
+function getOrCreateLogSheet_(ss) {
+  var sheet = ss.getSheetByName(SHEET_LOG);
+  if (!sheet) {
+    sheet = ensureSheetStructure_(ss, SHEET_LOG, HEADERS_LOG);
+    formatSheetAppearance_(sheet, SHEET_LOG, HEADERS_LOG);
+  } else if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, HEADERS_LOG.length).setValues([HEADERS_LOG]);
+  }
+  return sheet;
+}
+
+/**
+ * Menghapus permanen satu transaksi berstatus "batal" beserta seluruh baris Detail-nya
+ * (HANYA Admin), mencatatnya ke tab Log, dan memindahkan foto bukti Drive ke Sampah.
+ */
+function handleDeleteTransaction_(session, payload) {
+  assertRole_(session, ['admin']);
+
+  var noPesanan = String(payload.no_pesanan || '').trim();
+  if (!noPesanan) {
+    return jsonError_('Nomor pesanan wajib diisi.');
+  }
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_TIMEOUT_MS);
+  } catch (e) {
+    return jsonError_('Server sedang sibuk. Silakan coba lagi.');
+  }
+
+  try {
+    var ss = getSpreadsheet_();
+    var txSheet = ss.getSheetByName(SHEET_TRANSAKSI);
+    var detailSheet = ss.getSheetByName(SHEET_DETAIL);
+    if (!txSheet || txSheet.getLastRow() <= 1) {
+      return jsonError_('Transaksi ' + noPesanan + ' tidak ditemukan.');
+    }
+
+    var txCol = getColumnMap_(txSheet);
+    var cNo = (txCol.no_pesanan || 1) - 1;
+    var cKasir = (txCol.kasir || 3) - 1;
+    var cMetode = txCol.metode ? txCol.metode - 1 : -1;
+    var cTotal = (txCol.total || 5) - 1;
+    var cStatus = (txCol.status || 8) - 1;
+    var cBukti = txCol.bukti ? txCol.bukti - 1 : -1;
+    var cDiubah = txCol.diubah ? txCol.diubah - 1 : -1;
+
+    var txRows = txSheet.getRange(2, 1, txSheet.getLastRow() - 1, txSheet.getLastColumn()).getValues();
+    var foundRowNum = -1;
+    var targetRow = null;
+
+    for (var i = 0; i < txRows.length; i++) {
+      if (String(txRows[i][cNo] || '').trim() === noPesanan) {
+        foundRowNum = i + 2;
+        targetRow = txRows[i];
+        break;
+      }
+    }
+
+    if (foundRowNum === -1) {
+      return jsonError_('Transaksi ' + noPesanan + ' tidak ditemukan.');
+    }
+
+    var txStatus = String(targetRow[cStatus] || '').trim().toLowerCase() || 'aktif';
+    if (txStatus !== 'batal') {
+      return jsonError_('Batalkan pesanan ini dulu sebelum menghapus permanen.');
+    }
+
+    var kasir = String(targetRow[cKasir] || '').trim().toLowerCase();
+    var metode = cMetode >= 0 ? (String(targetRow[cMetode] || '').trim().toLowerCase() || 'tunai') : 'tunai';
+    var total = Math.round(Number(targetRow[cTotal]) || 0);
+    var buktiLink = cBukti >= 0 ? String(targetRow[cBukti] || '').trim() : '';
+    var diubah = cDiubah >= 0 ? String(targetRow[cDiubah] || '').trim() : '';
+
+    // Jaga agar nomor pesanan terakhir tidak pernah mundur setelah dihapus permanen
+    if (kasir === 'ikhwan' || kasir === 'akhwat') {
+      var prefix = kasir === 'ikhwan' ? 'IKH-' : 'AKH-';
+      updateLastOrderProp_(kasir, extractOrderNumber_(noPesanan, prefix));
+    }
+
+    // Kumpulkan nomor baris Detail yang cocok
+    var detailRowsToDelete = [];
+    if (detailSheet && detailSheet.getLastRow() > 1) {
+      var dCol = getColumnMap_(detailSheet);
+      var cdNo = (dCol.no_pesanan || 1) - 1;
+      var dVals = detailSheet.getRange(2, 1, detailSheet.getLastRow() - 1, detailSheet.getLastColumn()).getValues();
+      for (var d = 0; d < dVals.length; d++) {
+        if (String(dVals[d][cdNo] || '').trim() === noPesanan) {
+          detailRowsToDelete.push(d + 2);
+        }
+      }
+    }
+
+    // 1. Hapus baris Detail lalu Transaksi (dikelompokkan dari bawah ke atas)
+    deleteRowIndicesGrouped_(detailSheet, detailRowsToDelete);
+    deleteRowIndicesGrouped_(txSheet, [foundRowNum]);
+    SpreadsheetApp.flush();
+
+    // 2. Setelah perubahan Sheet selesai, pindahkan foto bukti Drive ke Sampah
+    var fotoStatus = trashBuktiFile_(buktiLink);
+
+    // 3. Catat ke tab Log
+    var logSheet = getOrCreateLogSheet_(ss);
+    var logCol = getColumnMap_(logSheet);
+    var logColsCount = Math.max(logSheet.getLastColumn(), HEADERS_LOG.length);
+    var ketText = (diubah ? 'Riwayat: ' + diubah + ' | ' : '') + 'Foto: ' + fotoStatus;
+    var logRow = buildRowByColMap_(logCol, logColsCount, {
+      waktu: formatTimestamp_(new Date()),
+      aksi: 'hapus_permanen',
+      no_pesanan: sanitizeForSheet_(noPesanan),
+      kasir: kasir,
+      metode: metode,
+      total: total,
+      oleh: 'admin',
+      keterangan: sanitizeForSheet_(ketText)
+    });
+    logSheet.getRange(logSheet.getLastRow() + 1, 1, 1, logColsCount).setValues([logRow]);
+
+    SpreadsheetApp.flush();
+
+    var master = getMasterData_();
+    var adminData = computeAdminData_(master);
+    adminData.foto = fotoStatus;
+    return jsonOk_(adminData);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Menghapus permanen SEMUA transaksi berstatus "batal" beserta rincian Detail-nya
+ * dalam satu LockService (HANYA Admin, wajib confirmText persis "HAPUS").
+ */
+function handleDeleteCancelledTransactions_(session, payload) {
+  assertRole_(session, ['admin']);
+
+  var confirmText = String(payload.confirmText || '');
+  if (confirmText !== 'HAPUS') {
+    return jsonError_('Konfirmasi gagal. Ketik "HAPUS" dengan huruf kapital.');
+  }
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_TIMEOUT_MS);
+  } catch (e) {
+    return jsonError_('Server sedang sibuk. Silakan coba lagi.');
+  }
+
+  try {
+    var ss = getSpreadsheet_();
+    var txSheet = ss.getSheetByName(SHEET_TRANSAKSI);
+    var detailSheet = ss.getSheetByName(SHEET_DETAIL);
+
+    if (!txSheet || txSheet.getLastRow() <= 1) {
+      var emptyData = computeAdminData_(getMasterData_());
+      emptyData.jumlah = 0;
+      return jsonOk_(emptyData);
+    }
+
+    var txCol = getColumnMap_(txSheet);
+    var cNo = (txCol.no_pesanan || 1) - 1;
+    var cKasir = (txCol.kasir || 3) - 1;
+    var cMetode = txCol.metode ? txCol.metode - 1 : -1;
+    var cTotal = (txCol.total || 5) - 1;
+    var cStatus = (txCol.status || 8) - 1;
+    var cBukti = txCol.bukti ? txCol.bukti - 1 : -1;
+    var cDiubah = txCol.diubah ? txCol.diubah - 1 : -1;
+
+    var txRows = txSheet.getRange(2, 1, txSheet.getLastRow() - 1, txSheet.getLastColumn()).getValues();
+    var cancelledItems = [];
+    var cancelledNoSet = {};
+    var txRowsToDelete = [];
+
+    for (var i = 0; i < txRows.length; i++) {
+      var noPesanan = String(txRows[i][cNo] || '').trim();
+      if (!noPesanan) continue;
+      var txStatus = String(txRows[i][cStatus] || '').trim().toLowerCase() || 'aktif';
+      if (txStatus !== 'batal') continue;
+
+      var kasir = String(txRows[i][cKasir] || '').trim().toLowerCase();
+      var metode = cMetode >= 0 ? (String(txRows[i][cMetode] || '').trim().toLowerCase() || 'tunai') : 'tunai';
+      var total = Math.round(Number(txRows[i][cTotal]) || 0);
+      var buktiLink = cBukti >= 0 ? String(txRows[i][cBukti] || '').trim() : '';
+      var diubah = cDiubah >= 0 ? String(txRows[i][cDiubah] || '').trim() : '';
+
+      if (kasir === 'ikhwan' || kasir === 'akhwat') {
+        var prefix = kasir === 'ikhwan' ? 'IKH-' : 'AKH-';
+        updateLastOrderProp_(kasir, extractOrderNumber_(noPesanan, prefix));
+      }
+
+      cancelledNoSet[noPesanan] = true;
+      txRowsToDelete.push(i + 2);
+      cancelledItems.push({
+        no_pesanan: noPesanan,
+        kasir: kasir,
+        metode: metode,
+        total: total,
+        buktiLink: buktiLink,
+        diubah: diubah
+      });
+    }
+
+    if (cancelledItems.length === 0) {
+      var noCancelData = computeAdminData_(getMasterData_());
+      noCancelData.jumlah = 0;
+      return jsonOk_(noCancelData);
+    }
+
+    // Kumpulkan semua baris Detail milik transaksi batal
+    var detailRowsToDelete = [];
+    if (detailSheet && detailSheet.getLastRow() > 1) {
+      var dCol = getColumnMap_(detailSheet);
+      var cdNo = (dCol.no_pesanan || 1) - 1;
+      var dVals = detailSheet.getRange(2, 1, detailSheet.getLastRow() - 1, detailSheet.getLastColumn()).getValues();
+      for (var d = 0; d < dVals.length; d++) {
+        var dNo = String(dVals[d][cdNo] || '').trim();
+        if (cancelledNoSet[dNo]) {
+          detailRowsToDelete.push(d + 2);
+        }
+      }
+    }
+
+    // 1. Hapus Detail & Transaksi secara berkelompok dari paling bawah ke atas
+    deleteRowIndicesGrouped_(detailSheet, detailRowsToDelete);
+    deleteRowIndicesGrouped_(txSheet, txRowsToDelete);
+    SpreadsheetApp.flush();
+
+    // 2. Pindahkan semua foto bukti Drive terkait ke Sampah dan bangun baris Log
+    var logSheet = getOrCreateLogSheet_(ss);
+    var logCol = getColumnMap_(logSheet);
+    var logColsCount = Math.max(logSheet.getLastColumn(), HEADERS_LOG.length);
+    var nowWaktu = formatTimestamp_(new Date());
+    var logRows = [];
+
+    for (var k = 0; k < cancelledItems.length; k++) {
+      var item = cancelledItems[k];
+      var fotoStatus = trashBuktiFile_(item.buktiLink);
+      var ketText = (item.diubah ? 'Riwayat: ' + item.diubah + ' | ' : '') + 'Foto: ' + fotoStatus;
+      logRows.push(buildRowByColMap_(logCol, logColsCount, {
+        waktu: nowWaktu,
+        aksi: 'hapus_permanen',
+        no_pesanan: sanitizeForSheet_(item.no_pesanan),
+        kasir: item.kasir,
+        metode: item.metode,
+        total: item.total,
+        oleh: 'admin',
+        keterangan: sanitizeForSheet_(ketText)
+      }));
+    }
+
+    // SATU kali setValues untuk seluruh baris Log
+    logSheet.getRange(logSheet.getLastRow() + 1, 1, logRows.length, logColsCount).setValues(logRows);
+    SpreadsheetApp.flush();
+
+    var master = getMasterData_();
+    var adminData = computeAdminData_(master);
+    adminData.jumlah = cancelledItems.length;
+    return jsonOk_(adminData);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
  * Menghapus seluruh baris Transaksi & Detail (khusus Admin, konfirmasi kata "RESET").
- * TIDAK menyentuh penghitung ID (NEXT_TENANT_NO, NEXT_PRODUCT_NO) dan TIDAK menghapus foto bukti di Drive.
+ * Mengosongkan penghitung nomor pesanan (LAST_ORDER_IKH, LAST_ORDER_AKH) agar mulai 001 lagi.
+ * TIDAK menyentuh penghitung ID (NEXT_TENANT_NO, NEXT_PRODUCT_NO), tab Log, maupun foto bukti di Drive.
  */
 function handleResetData_(session, payload) {
   assertRole_(session, ['admin']);
@@ -2738,6 +3106,10 @@ function handleResetData_(session, payload) {
     if (detailSheet && detailSheet.getLastRow() > 1) {
       detailSheet.deleteRows(2, detailSheet.getLastRow() - 1);
     }
+
+    var props = PropertiesService.getScriptProperties();
+    props.deleteProperty(PROP_LAST_ORDER_IKH);
+    props.deleteProperty(PROP_LAST_ORDER_AKH);
 
     SpreadsheetApp.flush();
     var master = getMasterData_();

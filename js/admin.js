@@ -488,6 +488,14 @@ const AdminView = (() => {
           </div>
         </div>
 
+        ${
+          state.txFilterStatus === "batal" && totalBatal > 0
+            ? `<div class="bulk-delete-bar">
+                <button type="button" id="admin-bulk-delete-btn" class="btn btn-danger btn-sm">Hapus semua yang dibatalkan (${totalBatal})</button>
+              </div>`
+            : ""
+        }
+
         <div class="table-surface">
           <table class="data-table responsive-table">
             <thead>
@@ -504,7 +512,11 @@ const AdminView = (() => {
             <tbody>
               ${
                 filtered.length === 0
-                  ? '<tr><td colspan="7" class="empty-state">Tidak ada transaksi ditemukan.</td></tr>'
+                  ? `<tr><td colspan="7" class="empty-state">${
+                      state.txFilterStatus === "batal"
+                        ? "Tidak ada pesanan yang dibatalkan."
+                        : "Tidak ada transaksi ditemukan."
+                    }</td></tr>`
                   : filtered
                       .map((tx) => {
                         const isBatal = tx.status === "batal";
@@ -551,7 +563,10 @@ const AdminView = (() => {
                               isBatal
                                 ? `<button type="button" class="btn-text-action text-aksen" data-admin-tx-restore="${escapeHtml(
                                     tx.no_pesanan
-                                  )}">Kembalikan</button>`
+                                  )}">Kembalikan</button>
+                                  <button type="button" class="btn-text-action text-danger" data-admin-tx-delete="${escapeHtml(
+                                    tx.no_pesanan
+                                  )}">Hapus permanen</button>`
                                 : `<button type="button" class="btn-text-action text-danger" data-admin-tx-cancel="${escapeHtml(
                                     tx.no_pesanan
                                   )}">Batalkan</button>`
@@ -614,6 +629,15 @@ const AdminView = (() => {
     container.querySelectorAll("[data-admin-tx-restore]").forEach((btn) => {
       btn.addEventListener("click", () => confirmRestoreTx(btn.dataset.adminTxRestore));
     });
+
+    container.querySelectorAll("[data-admin-tx-delete]").forEach((btn) => {
+      btn.addEventListener("click", () => confirmDeleteTx(btn.dataset.adminTxDelete));
+    });
+
+    const bulkDelBtn = document.getElementById("admin-bulk-delete-btn");
+    if (bulkDelBtn) {
+      bulkDelBtn.addEventListener("click", () => confirmBulkDeleteCancelled(totalBatal));
+    }
 
     const resetBtn = document.getElementById("admin-reset-data-btn");
     if (resetBtn) {
@@ -791,6 +815,94 @@ const AdminView = (() => {
         }
       ]
     });
+  }
+
+  function confirmDeleteTx(noPesanan) {
+    openModal({
+      title: `Hapus permanen pesanan ${noPesanan}?`,
+      bodyHtml:
+        "<p>Transaksi dan rinciannya dihapus dari Google Sheets dan tidak bisa dikembalikan. Foto bukti (jika ada) dipindahkan ke Sampah Google Drive.</p>",
+      footerButtons: [
+        { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
+        {
+          label: "Hapus permanen",
+          className: "btn btn-danger",
+          isPrimary: true,
+          onClick: async (btn) => {
+            setModalBusy(true);
+            btn.disabled = true;
+            btn.textContent = "Menghapus...";
+            try {
+              const data = await api("deleteTransaction", { no_pesanan: noPesanan });
+              applyAdminData(data);
+              setModalBusy(false);
+              closeModal();
+              showToast(`Pesanan ${noPesanan} dihapus permanen`, "success");
+              if (data && data.foto === "gagal dipindah") {
+                showToast("Foto bukti tidak bisa dipindahkan. Hapus manual di Google Drive.", "info");
+              }
+            } catch (err) {
+              setModalBusy(false);
+              showToast(err.message || "Gagal menghapus. Periksa koneksi lalu coba lagi.", "error");
+              btn.disabled = false;
+              btn.textContent = "Hapus permanen";
+            }
+          }
+        }
+      ]
+    });
+  }
+
+  function confirmBulkDeleteCancelled(totalBatal) {
+    openModal({
+      title: `Hapus permanen ${totalBatal} pesanan dibatalkan?`,
+      bodyHtml: `
+        <p>Transaksi dan rinciannya dihapus dari Google Sheets dan tidak bisa dikembalikan. Foto bukti (jika ada) dipindahkan ke Sampah Google Drive.</p>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="bulk-delete-confirm-input" class="form-label">Ketik <strong>HAPUS</strong> untuk konfirmasi</label>
+          <input type="text" id="bulk-delete-confirm-input" class="form-control" placeholder="Ketik HAPUS" autocomplete="off" />
+        </div>
+      `,
+      footerButtons: [
+        { label: "Batal", className: "btn btn-outline", onClick: () => closeModal() },
+        {
+          label: "Hapus permanen",
+          className: "btn btn-danger",
+          isPrimary: true,
+          onClick: async (btn) => {
+            const inp = document.getElementById("bulk-delete-confirm-input");
+            const val = inp ? inp.value : "";
+            if (val !== "HAPUS") return;
+            setModalBusy(true);
+            btn.disabled = true;
+            btn.textContent = "Menghapus...";
+            try {
+              const data = await api("deleteCancelledTransactions", { confirmText: val });
+              applyAdminData(data);
+              setModalBusy(false);
+              closeModal();
+              const count = data && typeof data.jumlah === "number" ? data.jumlah : totalBatal;
+              showToast(`${count} pesanan dibatalkan dihapus permanen`, "success");
+            } catch (err) {
+              setModalBusy(false);
+              showToast(err.message || "Gagal menghapus. Periksa koneksi lalu coba lagi.", "error");
+              btn.disabled = false;
+              btn.textContent = "Hapus permanen";
+            }
+          }
+        }
+      ]
+    });
+
+    const footerBtns = document.querySelectorAll("#modal-footer button");
+    const confirmBtn = footerBtns[footerBtns.length - 1];
+    const confirmInput = document.getElementById("bulk-delete-confirm-input");
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (confirmInput && confirmBtn) {
+      confirmInput.addEventListener("input", () => {
+        confirmBtn.disabled = confirmInput.value !== "HAPUS";
+      });
+    }
   }
 
   // ==========================================================================
