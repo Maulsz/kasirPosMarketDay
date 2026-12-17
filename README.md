@@ -58,9 +58,11 @@ Aplikasi Point of Sale (POS) berbasis web statis (HTML, CSS, JavaScript murni) d
 ### Struktur Folder
 ```text
 /index.html        -> Halaman utama (Login, Skeleton, Kasir 3 tab, Admin)
-/favicon.svg       -> Ikon aplikasi (monogram "M" + titik kuning)
+/favicon-dark.svg -> Ikon untuk tema dark (kotak hitam + monogram "M" geometris putih, aktif saat ?theme=dark)
+/favicon.svg       -> Ikon aplikasi default tema kertas (monogram "M" hijau + titik kuning)
 /img/qris-contoh.svg -> Gambar QR contoh bawaan (aman untuk uji coba sebelum hari-H)
 /css/style.css     -> Gaya antarmuka bernuansa kertas struk (system-ui, satu aksen per peran)
+/css/dark-theme.css -> Tema kedua dark (hitam pekat, garis tipis, Geist); opsional lewat ?theme=dark, tema kertas tetap default
 /js/config.js      -> API_URL, BUKTI_QRIS_WAJIB, dan path QRIS_IMAGE per kasir
 /js/api.js         -> Pembungkus fetch (POST text/plain, timeout 20 detik) & ping
 /js/app.js         -> Sesi, warna stasiun, modal, toast, tab indicator, MasterSync

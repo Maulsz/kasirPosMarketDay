@@ -1,13 +1,27 @@
 <!DOCTYPE html>
-<html lang="id" data-stasiun="admin">
+<html lang="id" data-stasiun="admin" data-theme="paper">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="Aplikasi kasir Market Day sekolah: catat pesanan, hitung kembalian, dan rekap uang tenant." />
   <meta name="theme-color" content="#123b33" />
   <title>Kasir Market Day</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <!-- Tema default: kertas. Tema kedua (dark) tetap tersedia lewat ?theme=dark -->
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" id="app-favicon" />
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/dark-theme.css" />
+  <script>
+    // Tema kertas aktif secara default. Tema kedua (dark) bisa dibuka
+    // lewat ?theme=dark tanpa mengubah file tema kertas sama sekali.
+    (function () {
+      if (new URLSearchParams(window.location.search).get("theme") !== "dark") return;
+      document.documentElement.setAttribute("data-theme", "dark");
+      var icon = document.getElementById("app-favicon");
+      if (icon) icon.setAttribute("href", "favicon-dark.svg");
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", "#000000");
+    })();
+  </script>
 </head>
 <body data-stasiun="admin">
   <!-- Wadah notifikasi toast -->
@@ -30,9 +44,12 @@
     <div class="login-stack">
       <div class="login-brand">
         <span class="brand-mark brand-mark-lg" aria-hidden="true">
-          <svg viewBox="0 0 64 64" focusable="false">
+          <svg class="logo-paper" viewBox="0 0 64 64" focusable="false">
             <path d="M17 46V21.5c0-1.1 1.3-1.7 2.1-.9L32 35.5 44.9 20.6c.8-.8 2.1-.2 2.1.9V46" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
             <circle cx="50" cy="14" r="5.5" fill="#f1b526"/>
+          </svg>
+          <svg class="logo-dark" viewBox="0 0 64 64" focusable="false">
+            <path d="M13 49V17l19 19 19-19v32h-8V31L32 42 21 31v18Z" fill="currentColor"/>
           </svg>
         </span>
         <div class="login-brand-copy">
@@ -138,9 +155,12 @@
       <div class="topbar-inner">
         <div class="topbar-brand">
           <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 64 64" focusable="false">
+            <svg class="logo-paper" viewBox="0 0 64 64" focusable="false">
               <path d="M17 46V21.5c0-1.1 1.3-1.7 2.1-.9L32 35.5 44.9 20.6c.8-.8 2.1-.2 2.1.9V46" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
               <circle cx="50" cy="14" r="5.5" fill="#f1b526"/>
+            </svg>
+            <svg class="logo-dark" viewBox="0 0 64 64" focusable="false">
+              <path d="M13 49V17l19 19 19-19v32h-8V31L32 42 21 31v18Z" fill="currentColor"/>
             </svg>
           </span>
           <div class="topbar-title-group">
@@ -342,9 +362,12 @@
       <div class="topbar-inner">
         <div class="topbar-brand">
           <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 64 64" focusable="false">
+            <svg class="logo-paper" viewBox="0 0 64 64" focusable="false">
               <path d="M17 46V21.5c0-1.1 1.3-1.7 2.1-.9L32 35.5 44.9 20.6c.8-.8 2.1-.2 2.1.9V46" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
               <circle cx="50" cy="14" r="5.5" fill="#f1b526"/>
+            </svg>
+            <svg class="logo-dark" viewBox="0 0 64 64" focusable="false">
+              <path d="M13 49V17l19 19 19-19v32h-8V31L32 42 21 31v18Z" fill="currentColor"/>
             </svg>
           </span>
           <div class="topbar-title-group">
