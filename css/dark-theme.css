@@ -449,7 +449,7 @@ html[data-theme="dark"] .product-btn {
 }
 
 @media (hover: hover) {
-  html[data-theme="dark"] .product-btn:hover {
+  html[data-theme="dark"] .product-btn:hover:not(:disabled) {
     border-color: var(--border-strong);
     background: #101010;
     box-shadow: none;
@@ -457,7 +457,22 @@ html[data-theme="dark"] .product-btn {
   }
 }
 
-html[data-theme="dark"] .product-btn:active { transform: scale(0.985); }
+html[data-theme="dark"] .product-btn:active:not(:disabled) { transform: scale(0.985); }
+
+html[data-theme="dark"] .product-btn.is-habis,
+html[data-theme="dark"] .product-btn:disabled {
+  opacity: 0.45;
+  background: #050505;
+  border-color: var(--border);
+  cursor: not-allowed;
+}
+
+html[data-theme="dark"] .product-habis-tag,
+html[data-theme="dark"] .habis-tag {
+  background: var(--danger-soft);
+  border-color: rgba(255, 99, 105, 0.35);
+  color: var(--danger);
+}
 
 html[data-theme="dark"] .product-btn.in-cart {
   border-color: #ededed;
@@ -870,8 +885,8 @@ html[data-theme="dark"] .summary-card {
   box-shadow: none;
 }
 
-html[data-theme="dark"] .summary-card.ikhwan,
-html[data-theme="dark"] .summary-card.akhwat {
+html[data-theme="dark"] .summary-card.kasir1,
+html[data-theme="dark"] .summary-card.kasir2 {
   border-left-color: var(--border);
 }
 
@@ -1246,14 +1261,14 @@ html[data-theme="dark"] .skeleton {
   html[data-theme="dark"] .filter-group { gap: 5px; }
   html[data-theme="dark"] .filter-group .btn { padding: 6px 8px; font-size: 12.5px; }
 
-  /* Baris kelola: aksi tetap satu baris dengan nama/produk, tombol lebih rapat */
-  html[data-theme="dark"] .manage-prod-row { flex-wrap: nowrap; }
-  html[data-theme="dark"] .manage-prod-main { flex: 1 1 auto; min-width: 0; }
+  /* Baris kelola di HP sangat sempit: izinkan tombol aksi turun rapi agar 3 tombol (Habis/Edit/Hapus) muat */
+  html[data-theme="dark"] .manage-prod-row { flex-wrap: wrap; }
+  html[data-theme="dark"] .manage-prod-main { flex: 1 1 100%; min-width: 0; }
   html[data-theme="dark"] .manage-prod-row .manage-row-actions {
-    flex: 0 0 auto;
-    flex-wrap: nowrap;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
     justify-content: flex-end;
-    margin-top: 0;
+    margin-top: 2px;
   }
   html[data-theme="dark"] .manage-tenant-row { flex-wrap: nowrap; align-items: center; }
   html[data-theme="dark"] .manage-tenant-name-wrap { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }

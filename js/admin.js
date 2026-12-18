@@ -13,14 +13,14 @@ const AdminView = (() => {
       totalUangMasuk: 0,
       totalTunai: 0,
       totalQris: 0,
-      uangKasirIkhwan: 0,
-      tunaiKasirIkhwan: 0,
-      qrisKasirIkhwan: 0,
-      uangKasirAkhwat: 0,
-      tunaiKasirAkhwat: 0,
-      qrisKasirAkhwat: 0,
-      pesananIkhwan: 0,
-      pesananAkhwat: 0,
+      uangKasir1: 0,
+      tunaiKasir1: 0,
+      qrisKasir1: 0,
+      uangKasir2: 0,
+      tunaiKasir2: 0,
+      qrisKasir2: 0,
+      pesananKasir1: 0,
+      pesananKasir2: 0,
       dibatalkan: { jumlah: 0, totalUang: 0, olehKasir: 0, olehAdmin: 0 },
       perTenant: [],
       diperbaruiPada: ""
@@ -36,11 +36,15 @@ const AdminView = (() => {
     masterRefreshRaf: 0,
     pendingMasterRefresh: false,
     pendingRekapRefresh: false,
+    masterVersion: 0,
+    masterPoller: null,
+    isLoggedIn: false,
     manageCtrl: null,
     initializedEvents: false
   };
 
   function init(adminData) {
+    state.isLoggedIn = true;
     if (!state.initializedEvents) {
       bindEvents();
       state.initializedEvents = true;
@@ -48,9 +52,20 @@ const AdminView = (() => {
     state.activeTab = "rekap";
     applyAdminData(adminData);
     switchTab("rekap");
+
+    if (!state.masterPoller) {
+      state.masterPoller = createMasterPoller({
+        intervalMs: 20000,
+        onPoll: pollAdminMasterUpdates
+      });
+    }
+    state.masterPoller.start();
   }
 
   function reset() {
+    state.isLoggedIn = false;
+    if (state.masterPoller) state.masterPoller.stop();
+    state.masterVersion = 0;
     state.tenants = [];
     state.products = [];
     state.transactions = [];
@@ -59,14 +74,14 @@ const AdminView = (() => {
       totalUangMasuk: 0,
       totalTunai: 0,
       totalQris: 0,
-      uangKasirIkhwan: 0,
-      tunaiKasirIkhwan: 0,
-      qrisKasirIkhwan: 0,
-      uangKasirAkhwat: 0,
-      tunaiKasirAkhwat: 0,
-      qrisKasirAkhwat: 0,
-      pesananIkhwan: 0,
-      pesananAkhwat: 0,
+      uangKasir1: 0,
+      tunaiKasir1: 0,
+      qrisKasir1: 0,
+      uangKasir2: 0,
+      tunaiKasir2: 0,
+      qrisKasir2: 0,
+      pesananKasir1: 0,
+      pesananKasir2: 0,
       dibatalkan: { jumlah: 0, totalUang: 0, olehKasir: 0, olehAdmin: 0 },
       perTenant: [],
       diperbaruiPada: ""
@@ -93,6 +108,9 @@ const AdminView = (() => {
     if (Array.isArray(data.products)) state.products = data.products;
     if (data.recap) state.recap = data.recap;
     if (Array.isArray(data.transactions)) state.transactions = data.transactions;
+    if (data.masterVersion || data.version) {
+      state.masterVersion = Number(data.masterVersion || data.version) || state.masterVersion;
+    }
 
     state.rekapDirty = state.activeTab !== "rekap";
     state.transaksiDirty = state.activeTab !== "transaksi";
@@ -100,6 +118,37 @@ const AdminView = (() => {
 
     renderHeader();
     renderCurrentTab();
+  }
+
+  function applyAdminServerMasterVersion(serverVersion) {
+    const v = Number(serverVersion);
+    if (!isFinite(v) || v <= 0) return;
+    if (state.masterVersion <= 0 || v === state.masterVersion + 1) {
+      state.masterVersion = v;
+    }
+  }
+
+  async function pollAdminMasterUpdates() {
+    if (!state.isLoggedIn || MasterSync.hasPending()) return;
+    try {
+      const res = await fetchMasterData(state.masterVersion);
+      if (!state.isLoggedIn || MasterSync.hasPending() || !res) return;
+      if (res.version && !res.changed) {
+        state.masterVersion = Number(res.version) || state.masterVersion;
+        return;
+      }
+      if (res.changed && Array.isArray(res.tenants) && Array.isArray(res.products)) {
+        if (res.config) state.config = res.config;
+        state.tenants = res.tenants;
+        state.products = res.products;
+        state.masterVersion = Number(res.version) || state.masterVersion;
+        refreshMasterAndRecap();
+      }
+    } catch (err) {
+      if (err && err.isAuthError && state.masterPoller) {
+        state.masterPoller.stop();
+      }
+    }
   }
 
   function bindEvents() {
@@ -138,6 +187,12 @@ const AdminView = (() => {
         if (addProdBtn) {
           const t = state.tenants.find((x) => x.id === addProdBtn.dataset.aAddProd);
           if (t) openAdminProductModal(null, t);
+          return;
+        }
+        const toggleProdBtn = e.target.closest("[data-a-toggle-prod]");
+        if (toggleProdBtn) {
+          const p = state.products.find((x) => x.id === toggleProdBtn.dataset.aToggleProd);
+          if (p) handleAdminToggleProductStock(p);
           return;
         }
         const editProdBtn = e.target.closest("[data-a-edit-prod]");
@@ -299,33 +354,33 @@ const AdminView = (() => {
           </div>
         </div>
         <div class="summary-grid">
-          <article class="summary-card ikhwan">
-            <span class="summary-label">Kasir Ikhwan</span>
-            <strong class="summary-value">${formatRupiah(r.uangKasirIkhwan)}</strong>
-            <span class="summary-meta">${r.pesananIkhwan || 0} pesanan</span>
+          <article class="summary-card kasir1">
+            <span class="summary-label">Kasir 1</span>
+            <strong class="summary-value">${formatRupiah(r.uangKasir1)}</strong>
+            <span class="summary-meta">${r.pesananKasir1 || 0} pesanan</span>
             <div class="summary-breakdown">
               <div class="summary-breakdown-item">
                 <span class="summary-breakdown-label">Tunai (fisik)</span>
-                <strong class="summary-breakdown-val">${formatRupiah(r.tunaiKasirIkhwan || 0)}</strong>
+                <strong class="summary-breakdown-val">${formatRupiah(r.tunaiKasir1 || 0)}</strong>
               </div>
               <div class="summary-breakdown-item">
                 <span class="summary-breakdown-label">QRIS (rekening)</span>
-                <strong class="summary-breakdown-val">${formatRupiah(r.qrisKasirIkhwan || 0)}</strong>
+                <strong class="summary-breakdown-val">${formatRupiah(r.qrisKasir1 || 0)}</strong>
               </div>
             </div>
           </article>
-          <article class="summary-card akhwat">
-            <span class="summary-label">Kasir Akhwat</span>
-            <strong class="summary-value">${formatRupiah(r.uangKasirAkhwat)}</strong>
-            <span class="summary-meta">${r.pesananAkhwat || 0} pesanan</span>
+          <article class="summary-card kasir2">
+            <span class="summary-label">Kasir 2</span>
+            <strong class="summary-value">${formatRupiah(r.uangKasir2)}</strong>
+            <span class="summary-meta">${r.pesananKasir2 || 0} pesanan</span>
             <div class="summary-breakdown">
               <div class="summary-breakdown-item">
                 <span class="summary-breakdown-label">Tunai (fisik)</span>
-                <strong class="summary-breakdown-val">${formatRupiah(r.tunaiKasirAkhwat || 0)}</strong>
+                <strong class="summary-breakdown-val">${formatRupiah(r.tunaiKasir2 || 0)}</strong>
               </div>
               <div class="summary-breakdown-item">
                 <span class="summary-breakdown-label">QRIS (rekening)</span>
-                <strong class="summary-breakdown-val">${formatRupiah(r.qrisKasirAkhwat || 0)}</strong>
+                <strong class="summary-breakdown-val">${formatRupiah(r.qrisKasir2 || 0)}</strong>
               </div>
             </div>
           </article>
@@ -467,10 +522,10 @@ const AdminView = (() => {
       `Filter: ${filterLabel}`,
       ``,
       `*UANG PER KASIR (AKTIF)*`,
-      `- Kasir Ikhwan (${r.pesananIkhwan} pesanan): *${formatRupiah(r.uangKasirIkhwan)}*`,
-      `  Tunai (fisik): ${formatRupiah(r.tunaiKasirIkhwan || 0)} | QRIS: ${formatRupiah(r.qrisKasirIkhwan || 0)}`,
-      `- Kasir Akhwat (${r.pesananAkhwat} pesanan): *${formatRupiah(r.uangKasirAkhwat)}*`,
-      `  Tunai (fisik): ${formatRupiah(r.tunaiKasirAkhwat || 0)} | QRIS: ${formatRupiah(r.qrisKasirAkhwat || 0)}`,
+      `- Kasir 1 (${r.pesananKasir1} pesanan): *${formatRupiah(r.uangKasir1)}*`,
+      `  Tunai (fisik): ${formatRupiah(r.tunaiKasir1 || 0)} | QRIS: ${formatRupiah(r.qrisKasir1 || 0)}`,
+      `- Kasir 2 (${r.pesananKasir2} pesanan): *${formatRupiah(r.uangKasir2)}*`,
+      `  Tunai (fisik): ${formatRupiah(r.tunaiKasir2 || 0)} | QRIS: ${formatRupiah(r.qrisKasir2 || 0)}`,
       `- Total keseluruhan (${r.totalPesanan} pesanan): *${formatRupiah(r.totalUangMasuk)}*`,
       `  Total Tunai: ${formatRupiah(r.totalTunai || 0)} | Total QRIS: ${formatRupiah(r.totalQris || 0)}`
     ];
@@ -523,8 +578,8 @@ const AdminView = (() => {
     let actor = "";
     if (oleh === "admin") {
       actor = "dibatalkan oleh admin";
-    } else if (oleh === "ikhwan" || oleh === "akhwat") {
-      actor = `dibatalkan oleh kasir ${oleh}`;
+    } else if (oleh === "kasir1" || oleh === "kasir2") {
+      actor = `dibatalkan oleh ${kasirLabel(oleh).toLowerCase()}`;
     } else {
       actor = "dibatalkan";
     }
@@ -574,7 +629,7 @@ const AdminView = (() => {
             </span>
             <input type="search" id="admin-tx-search" class="form-control" value="${escapeHtml(
               state.txSearchQuery
-            )}" placeholder="Cari nomor pesanan (IKH-001)" aria-label="Cari nomor pesanan" />
+            )}" placeholder="Cari nomor pesanan (K1-001)" aria-label="Cari nomor pesanan" />
           </div>
         </div>
 
@@ -620,9 +675,9 @@ const AdminView = (() => {
                       <tr class="${isBatal ? "row-muted" : ""}">
                         <td data-label="No. pesanan"><strong>${escapeHtml(tx.no_pesanan)}</strong>${editedTag}</td>
                         <td data-label="Waktu">${escapeHtml(tx.waktu)}</td>
-                        <td data-label="Kasir" class="area-cell">${
-                          tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"
-                        }</td>
+                        <td data-label="Kasir" class="area-cell">${escapeHtml(
+                          kasirLabel(tx.kasir)
+                        )}</td>
                         <td data-label="Metode">${metodeLabel}</td>
                         <td data-label="Total" class="text-right"><strong>${formatRupiah(
                           tx.total
@@ -798,9 +853,9 @@ const AdminView = (() => {
       title: `Rincian ${tx.no_pesanan}`,
       bodyHtml: `
         <div class="receipt-meta">
-          <div class="receipt-line"><span>Kasir</span><span>${
-            tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"
-          }</span></div>
+          <div class="receipt-line"><span>Kasir</span><span>${escapeHtml(
+            kasirLabel(tx.kasir)
+          )}</span></div>
           <div class="receipt-line"><span>Metode</span><span>${
             tx.metode === "qris" ? "QRIS" : "Tunai"
           }</span></div>
@@ -973,6 +1028,14 @@ const AdminView = (() => {
               closeModal();
               const count = data && typeof data.jumlah === "number" ? data.jumlah : totalBatal;
               showToast(`${count} pesanan dibatalkan dihapus permanen`, "success");
+              const failedPhotos =
+                data && Number(data.fotoGagalDipindah) > 0 ? Number(data.fotoGagalDipindah) : 0;
+              if (failedPhotos > 0) {
+                showToast(
+                  `${failedPhotos} foto bukti tidak bisa dipindahkan. Hapus manual di Google Drive.`,
+                  "info"
+                );
+              }
             } catch (err) {
               setModalBusy(false);
               showToast(err.message || "Gagal menghapus. Periksa koneksi lalu coba lagi.", "error");
@@ -1116,6 +1179,7 @@ const AdminView = (() => {
                 payload: { id: targetId, nama, area },
                 errorMessage: "Gagal menyimpan tenant. Periksa koneksi lalu coba lagi.",
                 onSuccess: (res) => {
+                  applyAdminServerMasterVersion(res && res.version);
                   if (res && res.tenant) {
                     const t = state.tenants.find((x) => x.id === res.tenant.id);
                     const changed =
@@ -1151,6 +1215,7 @@ const AdminView = (() => {
                 payload: { id: "", nama, area },
                 errorMessage: "Gagal menambah tenant. Periksa koneksi lalu coba lagi.",
                 onSuccess: (res) => {
+                  applyAdminServerMasterVersion(res && res.version);
                   if (res && res.tenant) {
                     const idx = state.tenants.findIndex((x) => x.id === tmpId);
                     if (idx !== -1) state.tenants[idx] = res.tenant;
@@ -1247,13 +1312,15 @@ const AdminView = (() => {
                 payload: { id: targetId, id_tenant: idTenant, nama, harga },
                 errorMessage: "Gagal menyimpan produk. Periksa koneksi lalu coba lagi.",
                 onSuccess: (res) => {
+                  applyAdminServerMasterVersion(res && res.version);
                   if (res && res.product) {
                     const p = state.products.find((x) => x.id === res.product.id);
                     const changed =
                       p &&
                       (p.nama !== res.product.nama ||
                         Number(p.harga) !== Number(res.product.harga) ||
-                        p.id_tenant !== res.product.id_tenant);
+                        p.id_tenant !== res.product.id_tenant ||
+                        (p.ketersediaan || "tersedia") !== (res.product.ketersediaan || "tersedia"));
                     if (p) Object.assign(p, res.product);
                     if (changed) {
                       refreshMasterAndRecap({ refreshMaster: true, refreshRecap: false });
@@ -1268,7 +1335,7 @@ const AdminView = (() => {
               });
             } else {
               const tmpId = "tmp_p_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-              const newProd = { id: tmpId, id_tenant: idTenant, nama, harga };
+              const newProd = { id: tmpId, id_tenant: idTenant, nama, harga, ketersediaan: "tersedia" };
               const applyAdd = () => {
                 const resolvedTid = MasterSync.resolveId(idTenant);
                 if (!state.products.some((x) => x.id === tmpId)) {
@@ -1284,6 +1351,7 @@ const AdminView = (() => {
                 payload: { id: "", id_tenant: idTenant, nama, harga },
                 errorMessage: "Gagal menambah produk. Periksa koneksi lalu coba lagi.",
                 onSuccess: (res) => {
+                  applyAdminServerMasterVersion(res && res.version);
                   if (res && res.product) {
                     const idx = state.products.findIndex((x) => x.id === tmpId);
                     if (idx !== -1) state.products[idx] = res.product;
@@ -1308,6 +1376,50 @@ const AdminView = (() => {
     if (priceInput) {
       priceInput.addEventListener("input", () => formatCurrencyTextInput(priceInput));
     }
+  }
+
+  function handleAdminToggleProductStock(prod) {
+    const targetId = prod.id;
+    const prevSnapshot = state.products.map((p) => ({ ...p }));
+    const nextStatus = prod.ketersediaan === "habis" ? "tersedia" : "habis";
+
+    const applyToggle = () => {
+      const resolved = MasterSync.resolveId(targetId);
+      const p = state.products.find((x) => x.id === resolved || x.id === targetId);
+      if (p) {
+        p.ketersediaan = nextStatus;
+      }
+      refreshMasterAndRecap({ refreshMaster: true, refreshRecap: false });
+    };
+
+    applyToggle();
+    showToast(
+      nextStatus === "habis" ? `${prod.nama} ditandai Habis` : `${prod.nama} tersedia lagi`,
+      "success"
+    );
+
+    MasterSync.enqueue({
+      action: "toggleProductStatus",
+      payload: { id: targetId, ketersediaan: nextStatus },
+      errorMessage: "Gagal mengubah status stok produk. Periksa koneksi lalu coba lagi.",
+      onSuccess: (res) => {
+        applyAdminServerMasterVersion(res && res.version);
+        if (res && res.product) {
+          const p = state.products.find((x) => x.id === res.product.id);
+          const changed =
+            p && (p.ketersediaan || "tersedia") !== (res.product.ketersediaan || "tersedia");
+          if (p) Object.assign(p, res.product);
+          if (changed) {
+            refreshMasterAndRecap({ refreshMaster: true, refreshRecap: false });
+          }
+        }
+      },
+      onRollback: () => {
+        state.products = prevSnapshot;
+        refreshMasterAndRecap({ refreshMaster: true, refreshRecap: false });
+      },
+      onReapply: applyToggle
+    });
   }
 
   function handleAdminDeleteProduct(prod) {
@@ -1335,6 +1447,7 @@ const AdminView = (() => {
               action: "deleteProduct",
               payload: { id: targetId },
               errorMessage: "Gagal menghapus produk. Periksa koneksi lalu coba lagi.",
+              onSuccess: (res) => applyAdminServerMasterVersion(res && res.version),
               onRollback: restoreSnapshot,
               onReapply: removeOptimistic
             });
@@ -1380,6 +1493,7 @@ const AdminView = (() => {
               action: "deleteTenant",
               payload: { id: targetId, mode },
               errorMessage: "Gagal menghapus tenant. Periksa koneksi lalu coba lagi.",
+              onSuccess: (res) => applyAdminServerMasterVersion(res && res.version),
               onRollback: restoreSnapshot,
               onReapply: removeOptimistic
             });

@@ -22,13 +22,9 @@ const API_URL = "https://script.google.com/macros/s/AKfycbzsNu0ewFCikbzwULND7o3e
 const BUKTI_QRIS_WAJIB = true;
 
 /**
- * Path gambar kode QRIS per pos kasir.
- * - Nilai default memakai "img/qris-contoh.svg" (QR contoh).
- * - Cara mengganti dengan QRIS asli: taruh file gambar QRIS ke folder img/
- *   (misalnya "img/qris-ikhwan.png" dan "img/qris-akhwat.png"), lalu isi path-nya di bawah ini.
+ * Path gambar kode QRIS tunggal (dipakai bersama oleh Kasir 1 dan Kasir 2).
+ * - Nilai default mengarah ke "img/qris.jpg" (satu rekening QRIS untuk kedua kasir).
+ * - Jika memakai file lain, letakkan di folder img/ lalu isi path-nya di bawah ini.
  * - Jika diisi string kosong (""), tombol "Tampilkan QRIS" tidak akan ditampilkan.
  */
-const QRIS_IMAGE = {
-  ikhwan: "img/qris-contoh.svg",
-  akhwat: "img/qris-contoh.svg"
-};
+const QRIS_IMAGE = "img/qris.jpg";

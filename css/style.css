@@ -14,9 +14,10 @@
   --text-muted: #5f5c53;
   --text-faint: #726e64;
 
-  /* Satu warna aksen per peran */
+  /* Warna label area tenant & satu warna aksen peran */
   --ikhwan: #12604c;
   --akhwat: #7a2f5c;
+  --kasir-netral: #3D4743;
   --admin: #223c57;
   --aksen: #223c57;
 
@@ -39,10 +40,10 @@
   --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, "Liberation Mono", monospace;
 }
 
-html[data-stasiun="ikhwan"],
-body[data-stasiun="ikhwan"] { --aksen: var(--ikhwan); }
-html[data-stasiun="akhwat"],
-body[data-stasiun="akhwat"] { --aksen: var(--akhwat); }
+html[data-stasiun="kasir1"],
+body[data-stasiun="kasir1"],
+html[data-stasiun="kasir2"],
+body[data-stasiun="kasir2"] { --aksen: var(--kasir-netral); }
 html[data-stasiun="admin"],
 body[data-stasiun="admin"] { --aksen: var(--admin); }
 
@@ -247,9 +248,9 @@ textarea:focus-visible {
 
 .page-title {
   margin: 0;
-  font-size: 21px;
+  font-size: 22px;
   line-height: 1.15;
-  font-weight: 800;
+  font-weight: 850;
   letter-spacing: -0.015em;
 }
 
@@ -896,6 +897,30 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.tenant-group-area {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: var(--panel-3);
+  color: var(--text-muted);
+}
+
+.tenant-group-area.area-ikhwan {
+  background: color-mix(in srgb, var(--ikhwan) 11%, var(--panel));
+  color: var(--ikhwan);
+}
+
+.tenant-group-area.area-akhwat {
+  background: color-mix(in srgb, var(--akhwat) 11%, var(--panel));
+  color: var(--akhwat);
+}
+
 /* Sorotan hasil pencarian pada nama tenant & produk */
 .match-hl {
   margin: 0 -1px;
@@ -941,7 +966,7 @@ textarea:focus-visible {
 }
 
 @media (hover: hover) {
-  .product-btn:hover {
+  .product-btn:hover:not(:disabled) {
     border-color: var(--border-strong);
     background: #fffefb;
     box-shadow: var(--shadow);
@@ -949,7 +974,39 @@ textarea:focus-visible {
   }
 }
 
-.product-btn:active { transform: scale(.98); }
+.product-btn:active:not(:disabled) { transform: scale(.98); }
+
+.product-btn.is-habis,
+.product-btn:disabled {
+  opacity: 0.56;
+  background: var(--panel-2);
+  border-color: var(--border);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.product-btn.is-habis .product-name,
+.product-btn.is-habis .product-price {
+  color: var(--text-muted);
+}
+
+.product-habis-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border));
+  border-radius: 999px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  white-space: nowrap;
+}
 
 .product-btn.in-cart {
   border-color: var(--aksen);
@@ -1202,8 +1259,21 @@ textarea:focus-visible {
     transform 140ms var(--ease);
 }
 
-.qty-btn:hover { background: var(--panel-3); border-color: var(--border-strong); }
-.qty-btn:active { transform: scale(.94); }
+.qty-btn:hover:not(:disabled) { background: var(--panel-3); border-color: var(--border-strong); }
+.qty-btn:active:not(:disabled) { transform: scale(.94); }
+.qty-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.cart-item-line.is-habis .cart-line-name,
+.cart-item-line.is-habis .cart-line-subtotal {
+  color: var(--text-muted);
+}
+
+.cart-habis-note {
+  margin-left: 4px;
+  color: var(--danger);
+  font-size: 11.5px;
+  font-weight: 700;
+}
 
 .qty-num {
   min-width: 20px;
@@ -1395,8 +1465,10 @@ textarea:focus-visible {
 .qris-modal-img {
   display: block;
   width: 100%;
-  max-width: 300px;
+  max-width: 440px;
+  max-height: calc(100dvh - 230px);
   height: auto;
+  object-fit: contain;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: #ffffff;
@@ -2001,6 +2073,20 @@ textarea:focus-visible {
   flex-wrap: wrap;
 }
 
+.manage-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+.manage-filter-bar .btn {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
 .manage-tenant-block {
   margin-top: 10px;
   padding: 12px;
@@ -2123,6 +2209,27 @@ textarea:focus-visible {
   font-weight: 500;
   color: var(--text-muted);
   white-space: nowrap;
+}
+
+.habis-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border));
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.manage-prod-row.is-habis .manage-prod-name,
+.manage-prod-row.is-habis .manage-prod-price {
+  color: var(--text-muted);
 }
 
 .manage-prod-price {
@@ -2250,8 +2357,8 @@ textarea:focus-visible {
   box-shadow: var(--shadow);
 }
 
-.summary-card.ikhwan { border-left-color: var(--ikhwan); }
-.summary-card.akhwat { border-left-color: var(--akhwat); }
+.summary-card.kasir1,
+.summary-card.kasir2 { border-left-color: var(--kasir-netral); }
 
 .summary-card.total {
   border-color: var(--aksen);
@@ -2536,6 +2643,13 @@ textarea:focus-visible {
 
   .responsive-table td[data-label="Aksi"] { align-items: center; }
 
+  .responsive-table td[data-label="Aksi"] .manage-row-actions {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
   .responsive-table td[data-label="Status"] .tx-status-cell {
     align-items: flex-end;
     text-align: right;
@@ -2686,6 +2800,10 @@ textarea:focus-visible {
   transition: transform 240ms cubic-bezier(.22, 1, .36, 1), opacity 220ms var(--ease);
 }
 
+.modal-card.modal-card-qris {
+  max-width: 520px;
+}
+
 .modal-backdrop.open .modal-card {
   opacity: 1;
   transform: translateY(0) scale(1);
@@ -2694,7 +2812,8 @@ textarea:focus-visible {
 @media (max-width: 599px) {
   .modal-backdrop { align-items: flex-end; padding: 0; }
 
-  .modal-card {
+  .modal-card,
+  .modal-card.modal-card-qris {
     max-width: 100%;
     max-height: 88vh;
     border-radius: 16px 16px 0 0;
@@ -3024,7 +3143,7 @@ textarea:focus-visible {
     gap: 0;
   }
 
-  .page-title { font-size: 17px; line-height: 1.2; }
+  .page-title { font-size: 19px; line-height: 1.2; font-weight: 850; }
 
   .event-tag {
     min-height: 0;

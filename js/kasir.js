@@ -1,6 +1,6 @@
 /**
- * Modul Halaman Kasir (Kasir Ikhwan & Kasir Akhwat).
- * - Kasir hanya melihat dan memesan dari tenant areanya sendiri.
+ * Modul Halaman Kasir (Kasir 1 & Kasir 2).
+ * - Kedua kasir dapat melayani pesanan serta mengelola tenant & produk untuk semua area (Ikhwan & Akhwat).
  * - Menu transaksi memakai event delegation + manipulasi DOM langsung (tanpa render ulang daftar saat tap).
  * - Optimistic UI untuk transaksi (Bayar) dan kelola tenant/produk (simpan, edit, hapus + urungkan 5 detik).
  */
@@ -40,6 +40,9 @@ const KasirView = (() => {
     searchQuery: "",
     searchTimer: null,
     activeTab: "transaksi",
+    manageAreaFilter: "semua",
+    masterVersion: 0,
+    masterPoller: null,
     menuDirty: false,
     manageDirty: true,
     masterRefreshRaf: 0,
@@ -54,6 +57,7 @@ const KasirView = (() => {
     state.config = bootstrapData.config || { nama_event: "Market Day" };
     state.tenants = Array.isArray(bootstrapData.tenants) ? bootstrapData.tenants : [];
     state.products = Array.isArray(bootstrapData.products) ? bootstrapData.products : [];
+    state.masterVersion = Number(bootstrapData.masterVersion) || 0;
     state.orderCounter = Number(bootstrapData.lastOrderNumber) || 0;
     state.summary = bootstrapData.cashierSummary || {
       jumlahPesanan: 0,
@@ -89,6 +93,7 @@ const KasirView = (() => {
     state.historyTransactions = [];
     state.historySearch = "";
     state.historyFilter = "semua";
+    state.manageAreaFilter = "semua";
     state.menuDirty = false;
     state.manageDirty = true;
     if (state.masterRefreshRaf) {
@@ -113,9 +118,19 @@ const KasirView = (() => {
 
     switchTab("transaksi");
     renderAll();
+
+    if (!state.masterPoller) {
+      state.masterPoller = createMasterPoller({
+        intervalMs: 20000,
+        onPoll: pollMasterUpdates
+      });
+    }
+    state.masterPoller.start();
   }
 
   function reset() {
+    if (state.masterPoller) state.masterPoller.stop();
+    state.masterVersion = 0;
     state.role = "";
     state.tenants = [];
     state.products = [];
@@ -138,6 +153,7 @@ const KasirView = (() => {
     state.historyTransactions = [];
     state.historySearch = "";
     state.historyFilter = "semua";
+    state.manageAreaFilter = "semua";
     state.queue = [];
     state.isSendingQueue = false;
     state.menuDirty = false;
@@ -245,7 +261,7 @@ const KasirView = (() => {
           return;
         }
         const btn = e.target.closest("[data-add-prod]");
-        if (!btn) return;
+        if (!btn || btn.disabled) return;
         tapProduct(btn.dataset.addProd);
       });
     }
@@ -398,6 +414,12 @@ const KasirView = (() => {
     const manageContainer = document.getElementById("kasir-manage-container");
     if (manageContainer) {
       manageContainer.addEventListener("click", (e) => {
+        const filterBtn = e.target.closest("[data-k-manage-filter]");
+        if (filterBtn) {
+          state.manageAreaFilter = filterBtn.dataset.kManageFilter || "semua";
+          renderManageTab();
+          return;
+        }
         if (e.target.closest("[data-k-add-tenant]")) {
           openTenantFormModal(null);
           return;
@@ -418,6 +440,12 @@ const KasirView = (() => {
         if (addProdBtn) {
           const tenant = state.tenantMap.get(addProdBtn.dataset.kAddProd);
           if (tenant) openProductFormModal(null, tenant);
+          return;
+        }
+        const toggleProdBtn = e.target.closest("[data-k-toggle-prod]");
+        if (toggleProdBtn) {
+          const prod = state.productMap.get(toggleProdBtn.dataset.kToggleProd);
+          if (prod) handleToggleProductStock(prod);
           return;
         }
         const editProdBtn = e.target.closest("[data-k-edit-prod]");
@@ -480,7 +508,7 @@ const KasirView = (() => {
   }
 
   function getNextOrderCode(num) {
-    const prefix = state.role === "ikhwan" ? "IKH-" : "AKH-";
+    const prefix = state.role === "kasir1" ? "K1-" : "K2-";
     return prefix + String(num).padStart(3, "0");
   }
 
@@ -504,7 +532,7 @@ const KasirView = (() => {
     const totalCashEl = document.getElementById("kasir-total-cash");
     const totalQrisEl = document.getElementById("kasir-total-qris");
 
-    const roleLabel = state.role === "ikhwan" ? "Kasir Ikhwan" : "Kasir Akhwat";
+    const roleLabel = kasirLabel(state.role);
     const tunaiTotal =
       state.summary.totalTunai !== undefined ? state.summary.totalTunai : state.summary.totalUang;
     const qrisTotal = state.summary.totalQris || 0;
@@ -517,10 +545,17 @@ const KasirView = (() => {
     if (totalQrisEl) totalQrisEl.textContent = formatRupiah(qrisTotal);
   }
 
-  function getOwnConfirmedTenants() {
-    return state.tenants.filter(
-      (t) => t.area === state.role && !t.id.startsWith("tmp_")
-    );
+  function compareTenantIdsNumeric(a, b) {
+    return String(a.id || "").localeCompare(String(b.id || ""), "en", {
+      numeric: true,
+      sensitivity: "base"
+    });
+  }
+
+  function getConfirmedTenantsSorted() {
+    return state.tenants
+      .filter((t) => !t.id.startsWith("tmp_"))
+      .sort(compareTenantIdsNumeric);
   }
 
   function renderProductMenu() {
@@ -528,7 +563,7 @@ const KasirView = (() => {
     if (!container) return;
 
     state.productBtnRefs.clear();
-    const visibleTenants = getOwnConfirmedTenants();
+    const visibleTenants = getConfirmedTenantsSorted();
 
     if (visibleTenants.length === 0) {
       container.innerHTML = `
@@ -570,26 +605,35 @@ const KasirView = (() => {
           <h2 class="tenant-group-title"><span class="tenant-group-name">${highlightMatch(
             tenant.nama,
             q
-          )}</span></h2>
+          )}</span><span class="tenant-group-area area-${escapeHtml(tenant.area)}">${
+            tenant.area === "ikhwan" ? "Ikhwan" : "Akhwat"
+          }</span></h2>
           <div class="product-grid">
             ${activeProducts
               .map((prod) => {
                 const qty = state.cart[prod.id] || 0;
+                const isHabis = prod.ketersediaan === "habis";
                 return `
-                  <button type="button" class="product-btn ${qty > 0 ? "in-cart" : ""}" data-add-prod="${escapeHtml(
-                  prod.id
-                )}" title="${escapeHtml(prod.nama)}">
+                  <button type="button" class="product-btn ${qty > 0 ? "in-cart" : ""} ${
+                  isHabis ? "is-habis" : ""
+                }" data-add-prod="${escapeHtml(prod.id)}" title="${escapeHtml(
+                  prod.nama
+                )}" ${isHabis ? 'disabled aria-disabled="true"' : ""}>
                     <span class="product-qty-badge">${qty > 0 ? qty : ""}</span>
                     <span class="product-name">${highlightMatch(prod.nama, q)}</span>
                     <span class="product-foot">
                       <span class="product-price">${formatRupiah(prod.harga)}</span>
-                      <span class="product-add-cue" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
-                          <path d="M12 5v14"></path>
-                          <path d="M5 12h14"></path>
-                        </svg>
-                        <span class="product-add-text">Tambah</span>
-                      </span>
+                      ${
+                        isHabis
+                          ? '<span class="product-habis-tag">HABIS</span>'
+                          : `<span class="product-add-cue" aria-hidden="true">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
+                                <path d="M12 5v14"></path>
+                                <path d="M5 12h14"></path>
+                              </svg>
+                              <span class="product-add-text">Tambah</span>
+                            </span>`
+                      }
                     </span>
                   </button>
                 `;
@@ -628,7 +672,7 @@ const KasirView = (() => {
               </svg>
             </span>
             <p class="product-empty-title">Belum ada produk</p>
-            <p class="product-empty-sub">Tambahkan produk untuk tenant di area ini lewat tab Kelola.</p>
+            <p class="product-empty-sub">Tambahkan produk lewat tab Kelola.</p>
             <button type="button" class="btn btn-outline btn-sm" data-go-manage>Buka Kelola</button>
           </div>
         `;
@@ -655,6 +699,10 @@ const KasirView = (() => {
   function adjustCartQty(productId, delta, fromProductTap = false) {
     const prod = state.productMap.get(productId);
     if (!prod || prod.id.startsWith("tmp_")) return;
+    if (delta > 0 && prod.ketersediaan === "habis") {
+      showToast(`Produk "${prod.nama}" sedang habis.`, "warning");
+      return;
+    }
 
     const prevQty = state.cart[productId] || 0;
     const nextQty = prevQty + delta;
@@ -733,6 +781,7 @@ const KasirView = (() => {
       listEl.appendChild(tenantBlock);
     }
 
+    const isHabis = prod.ketersediaan === "habis";
     let rowRef = state.cartRowRefs.get(prod.id);
     if (!rowRef) {
       const rowEl = document.createElement("div");
@@ -743,19 +792,24 @@ const KasirView = (() => {
           <span class="qty-num"></span>
           <button type="button" class="qty-btn" data-cart-inc="${escapeHtml(prod.id)}" aria-label="Tambah ${escapeHtml(prod.nama)}">+</button>
         </div>
-        <span class="cart-line-name" title="${escapeHtml(prod.nama)}">${escapeHtml(prod.nama)}</span>
+        <span class="cart-line-name" title="${escapeHtml(prod.nama)}">${escapeHtml(prod.nama)} <span class="cart-habis-note hidden">(Habis)</span></span>
         <span class="cart-line-subtotal"></span>
       `;
       tenantBlock.appendChild(rowEl);
       rowRef = {
         rowEl,
         qtyEl: rowEl.querySelector(".qty-num"),
+        incBtn: rowEl.querySelector("[data-cart-inc]"),
+        habisEl: rowEl.querySelector(".cart-habis-note"),
         subtotalEl: rowEl.querySelector(".cart-line-subtotal"),
         tenantId: prod.id_tenant
       };
       state.cartRowRefs.set(prod.id, rowRef);
     }
 
+    rowRef.rowEl.classList.toggle("is-habis", isHabis);
+    if (rowRef.incBtn) rowRef.incBtn.disabled = isHabis;
+    if (rowRef.habisEl) rowRef.habisEl.classList.toggle("hidden", !isHabis);
     rowRef.qtyEl.textContent = String(nextQty);
     rowRef.subtotalEl.textContent = formatRupiah((Number(prod.harga) || 0) * nextQty);
     updateTenantBlockSubtotalDOM(tenantBlock);
@@ -943,8 +997,8 @@ const KasirView = (() => {
 
   function getConfiguredQrisImagePath() {
     if (typeof QRIS_IMAGE === "undefined" || !QRIS_IMAGE) return "";
-    const path = QRIS_IMAGE[state.role];
-    return typeof path === "string" ? path.trim() : "";
+    if (typeof QRIS_IMAGE === "string") return QRIS_IMAGE.trim();
+    return "";
   }
 
   function isQrisPhotoRequired() {
@@ -1009,12 +1063,13 @@ const KasirView = (() => {
   function openQrisImageModal() {
     const imgPath = getConfiguredQrisImagePath();
     if (!imgPath) return;
-    const roleLabel = state.role === "ikhwan" ? "Kasir Ikhwan" : "Kasir Akhwat";
+    const roleLabel = kasirLabel(state.role);
     const isExampleQr = imgPath.toLowerCase().indexOf("contoh") !== -1;
     const modalTotal = state.cartTotal;
 
     openModal({
       title: `QRIS ${roleLabel}`,
+      cardClass: "modal-card-qris",
       bodyHtml: `
         <div class="qris-modal-img-wrap">
           <p class="qris-modal-total">Total ${formatRupiah(modalTotal)}</p>
@@ -1165,6 +1220,14 @@ const KasirView = (() => {
 
     const total = state.cartTotal;
     const hasItems = Object.keys(state.cart).length > 0 && total >= 0;
+    const habisNamesInCart = [];
+    Object.keys(state.cart).forEach((pid) => {
+      const qty = state.cart[pid];
+      const p = state.productMap.get(pid);
+      if (qty > 0 && p && p.ketersediaan === "habis") {
+        habisNamesInCart.push(p.nama);
+      }
+    });
 
     if (!hasItems) {
       if (changeBox && changeLabel && changeAmount) {
@@ -1183,6 +1246,11 @@ const KasirView = (() => {
 
     if (state.paymentMethod === "qris") {
       if (largeWarn) largeWarn.classList.add("hidden");
+      if (habisNamesInCart.length > 0) {
+        payBtn.disabled = true;
+        payReason.textContent = `Produk habis di nota (${habisNamesInCart[0]}). Kurangi dulu.`;
+        return;
+      }
       if (isQrisPhotoRequired() && !state.qrisPhotoBase64) {
         payBtn.disabled = true;
         payReason.textContent = "Tambahkan foto bukti dulu";
@@ -1205,7 +1273,10 @@ const KasirView = (() => {
       changeAmount.textContent = formatRupiah(total);
       if (largeWarn) largeWarn.classList.add("hidden");
       payBtn.disabled = true;
-      payReason.textContent = "Masukkan nominal uang diterima";
+      payReason.textContent =
+        habisNamesInCart.length > 0
+          ? `Produk habis di nota (${habisNamesInCart[0]}). Kurangi dulu.`
+          : "Masukkan nominal uang diterima";
       return;
     }
 
@@ -1225,8 +1296,13 @@ const KasirView = (() => {
       if (largeWarn) {
         largeWarn.classList.toggle("hidden", diff < 100000);
       }
-      payBtn.disabled = false;
-      payReason.textContent = "";
+      if (habisNamesInCart.length > 0) {
+        payBtn.disabled = true;
+        payReason.textContent = `Produk habis di nota (${habisNamesInCart[0]}). Kurangi dulu.`;
+      } else {
+        payBtn.disabled = false;
+        payReason.textContent = "";
+      }
     }
   }
 
@@ -1468,9 +1544,9 @@ const KasirView = (() => {
           txRef.errorMsg = err.message || "Gagal mengirim. Periksa koneksi lalu coba lagi.";
         }
         const errMsg = err.message || "";
-        if (errMsg.indexOf("Produk sudah dihapus") !== -1) {
+        if (errMsg.indexOf("Produk sudah dihapus") !== -1 || errMsg.indexOf("sedang habis") !== -1) {
           showToast(errMsg, "error");
-          refreshMasterFromServer();
+          refreshMasterFromServer({ pruneDeleted: errMsg.indexOf("Produk sudah dihapus") !== -1 });
         } else {
           showToast(
             `Pesanan ${job.no_pesanan} gagal dikirim. Periksa koneksi lalu kirim ulang.`,
@@ -1488,17 +1564,80 @@ const KasirView = (() => {
     updateQueueBadge();
   }
 
-  async function refreshMasterFromServer() {
+  function applyServerMasterVersion(serverVersion) {
+    const v = Number(serverVersion);
+    if (!isFinite(v) || v <= 0) return;
+    if (state.masterVersion <= 0 || v === state.masterVersion + 1) {
+      state.masterVersion = v;
+    }
+  }
+
+  function applyIncomingMasterSnapshot(data, { pruneDeleted = false } = {}) {
+    if (!data || !Array.isArray(data.tenants) || !Array.isArray(data.products)) return;
+
+    const nextTenantMap = new Map(data.tenants.map((t) => [t.id, t]));
+    const prevProdMap = state.productMap;
+    const nextProdMap = new Map(data.products.map((p) => [p.id, p]));
+    const newlyHabisNames = [];
+
+    Object.keys(state.cart).forEach((pid) => {
+      const qty = state.cart[pid];
+      if (!qty || qty <= 0) return;
+      const prevProd = prevProdMap.get(pid);
+      const nextProd = nextProdMap.get(pid);
+      if (nextProd && nextTenantMap.has(nextProd.id_tenant)) {
+        if (nextProd.ketersediaan === "habis" && (!prevProd || prevProd.ketersediaan !== "habis")) {
+          newlyHabisNames.push(nextProd.nama);
+        }
+      } else {
+        delete state.cart[pid];
+      }
+    });
+
+    if (data.config) state.config = data.config;
+    state.tenants = data.tenants;
+    state.products = data.products;
+    if (data.version || data.masterVersion) {
+      state.masterVersion = Number(data.version || data.masterVersion) || state.masterVersion;
+    }
+
+    refreshMasterViews();
+
+    if (newlyHabisNames.length > 0) {
+      showToast(
+        `Menu diperbarui: "${newlyHabisNames.join('", "')}" di nota baru saja habis.`,
+        "warning",
+        5000
+      );
+    }
+  }
+
+  async function pollMasterUpdates() {
+    if (!state.role || MasterSync.hasPending()) return;
     try {
-      const data = await api("bootstrap");
-      if (data && Array.isArray(data.tenants) && Array.isArray(data.products)) {
-        state.tenants = data.tenants;
-        state.products = data.products;
-        rebuildMasterMaps();
-        Object.keys(state.cart).forEach((pid) => {
-          if (!state.productMap.has(pid)) delete state.cart[pid];
-        });
-        refreshMasterViews();
+      const res = await fetchMasterData(state.masterVersion);
+      if (!state.role || MasterSync.hasPending()) return;
+      if (!res) return;
+      if (res.version && !res.changed) {
+        state.masterVersion = Number(res.version) || state.masterVersion;
+        return;
+      }
+      if (res.changed) {
+        applyIncomingMasterSnapshot(res, { pruneDeleted: false });
+      }
+    } catch (err) {
+      if (err && err.isAuthError && state.masterPoller) {
+        state.masterPoller.stop();
+      }
+    }
+  }
+
+  async function refreshMasterFromServer({ pruneDeleted = true } = {}) {
+    try {
+      const data = await fetchMasterData("");
+      if (data && data.changed !== false) {
+        applyIncomingMasterSnapshot(data, { pruneDeleted });
+        if (state.masterPoller) state.masterPoller.noteSync();
       }
     } catch (ignore) {}
   }
@@ -1508,8 +1647,17 @@ const KasirView = (() => {
     if (!tx || tx.sendStatus === "mengirim") return;
     if (state.queue.some((q) => q.type === "tx" && q.no_pesanan === noPesanan)) return;
 
+    const preservedPhotoBase64 = tx.photoBase64 || "";
+    const preservedPhotoStatus = preservedPhotoBase64
+      ? tx.photoStatus && tx.photoStatus !== "none"
+        ? tx.photoStatus
+        : "menunggu"
+      : tx.photoStatus || "none";
+
     tx.sendStatus = "mengirim";
     tx.errorMsg = "";
+    tx.photoBase64 = preservedPhotoBase64;
+    tx.photoStatus = preservedPhotoStatus;
     renderRecentOrders();
 
     state.queue.push({
@@ -1644,9 +1792,27 @@ const KasirView = (() => {
     const patchObj = (list, insertFront) => {
       const idx = list.findIndex((t) => t.no_pesanan === serverTx.no_pesanan);
       if (idx !== -1) {
+        const current = list[idx];
+        const hasPendingLocalPhoto =
+          Boolean(current.photoBase64) &&
+          (current.photoStatus === "menunggu" ||
+            current.photoStatus === "gagal" ||
+            current.photoStatus === "mengunggah");
+        const preserveLocalPhoto = hasPendingLocalPhoto && !serverTx.bukti;
         list[idx] = {
-          ...list[idx],
+          ...current,
           ...serverTx,
+          bukti: preserveLocalPhoto ? current.bukti : serverTx.bukti,
+          photoBase64: preserveLocalPhoto
+            ? current.photoBase64
+            : serverTx.bukti
+            ? ""
+            : current.photoBase64 || "",
+          photoStatus: preserveLocalPhoto
+            ? current.photoStatus
+            : serverTx.metode === "qris" && serverTx.bukti
+            ? "terkirim"
+            : current.photoStatus || "none",
           items: Array.isArray(serverTx.items) ? serverTx.items.map((it) => ({ ...it })) : [],
           pendingAction: ""
         };
@@ -1706,7 +1872,7 @@ const KasirView = (() => {
     return `
       <div class="receipt-meta">
         <div class="receipt-line"><span>Waktu</span><span>${escapeHtml(tx.waktu)}</span></div>
-        <div class="receipt-line"><span>Kasir</span><span>${tx.kasir === "ikhwan" ? "Ikhwan" : "Akhwat"}</span></div>
+        <div class="receipt-line"><span>Kasir</span><span>${escapeHtml(kasirLabel(tx.kasir))}</span></div>
         <div class="receipt-line"><span>Metode</span><span>${metodeText}</span></div>
         ${
           includePhotoStatus && tx.metode === "qris"
@@ -1922,14 +2088,15 @@ const KasirView = (() => {
 
     const allRows = getCombinedHistoryList();
     const filtered = getFilteredHistoryRows();
-    const areaLabel = state.role === "ikhwan" ? "Ikhwan" : "Akhwat";
 
     container.innerHTML = `
       <div class="panel manage-panel">
         <div class="manage-header-bar">
           <div class="manage-header-copy">
             <h2 class="manage-header-title">Riwayat transaksi</h2>
-            <p id="kasir-history-count" class="manage-header-sub">Area ${areaLabel} · ${filtered.length} dari ${allRows.length} transaksi</p>
+            <p id="kasir-history-count" class="manage-header-sub">${escapeHtml(
+              kasirLabel(state.role)
+            )} · ${filtered.length} dari ${allRows.length} transaksi</p>
           </div>
           <button type="button" id="kasir-history-refresh-btn" class="btn btn-outline btn-sm">
             <span class="btn-text">Muat ulang</span>
@@ -2006,9 +2173,11 @@ const KasirView = (() => {
 
   function openHistoryDetailModal(tx) {
     const isBatal = tx.status === "batal";
+    const isPhotoUploading = tx.photoStatus === "mengunggah";
     const isBlocked =
       tx.sendStatus === "mengirim" ||
       tx.sendStatus === "gagal" ||
+      isPhotoUploading ||
       Boolean(tx.pendingAction);
 
     const footerButtons = [];
@@ -2032,7 +2201,12 @@ const KasirView = (() => {
         });
       } else {
         footerButtons.push({
-          label: tx.sendStatus === "gagal" ? "Menunggu kirim ulang" : "Sedang diproses...",
+          label:
+            tx.sendStatus === "gagal"
+              ? "Menunggu kirim ulang"
+              : isPhotoUploading
+              ? "Mengunggah foto..."
+              : "Sedang diproses...",
           className: "btn btn-outline",
           disabled: true
         });
@@ -2050,7 +2224,11 @@ const KasirView = (() => {
       bodyHtml:
         buildReceiptSummaryHtml(tx, true) +
         (isBlocked && !isBatal
-          ? '<p class="form-hint" style="margin-top:8px;">Edit dan Hapus nonaktif sampai transaksi selesai dikirim ke server.</p>'
+          ? `<p class="form-hint" style="margin-top:8px;">${
+              isPhotoUploading
+                ? "Edit dan Hapus nonaktif selama foto bukti sedang diunggah."
+                : "Edit dan Hapus nonaktif sampai transaksi selesai dikirim ke server."
+            }</p>`
           : ""),
       footerButtons
     });
@@ -2131,7 +2309,8 @@ const KasirView = (() => {
     const editItems = (tx.items || []).map((it) => {
       const liveProd = state.productMap.get(it.id_produk);
       const liveTenant = liveProd ? state.tenantMap.get(liveProd.id_tenant) : null;
-      const isDeletedProd = !(liveProd && liveTenant && liveTenant.area === state.role);
+      const isDeletedProd = !(liveProd && liveTenant);
+      const isHabisProd = Boolean(liveProd && liveProd.ketersediaan === "habis");
       return {
         id_produk: it.id_produk,
         id_tenant: it.id_tenant,
@@ -2141,7 +2320,8 @@ const KasirView = (() => {
         qty: Number(it.qty) || 1,
         origQty: Number(it.qty) || 1,
         isFromOriginal: true,
-        isDeletedProduct: isDeletedProd
+        isDeletedProduct: isDeletedProd,
+        isHabisProduct: isHabisProd
       };
     });
 
@@ -2149,9 +2329,13 @@ const KasirView = (() => {
     let hasTypedBayar = true;
 
     const availableProducts = [];
-    getOwnConfirmedTenants().forEach((tenant) => {
+    getConfirmedTenantsSorted().forEach((tenant) => {
       state.products.forEach((prod) => {
-        if (prod.id_tenant === tenant.id && !prod.id.startsWith("tmp_")) {
+        if (
+          prod.id_tenant === tenant.id &&
+          !prod.id.startsWith("tmp_") &&
+          prod.ketersediaan !== "habis"
+        ) {
           availableProducts.push({ prod, tenant });
         }
       });
@@ -2159,13 +2343,13 @@ const KasirView = (() => {
 
     const addOptionsHtml =
       availableProducts.length === 0
-        ? '<option value="">Belum ada produk aktif di area ini</option>'
+        ? '<option value="">Belum ada produk tersedia</option>'
         : availableProducts
             .map(
               ({ prod, tenant }) =>
-                `<option value="${escapeHtml(prod.id)}">${escapeHtml(tenant.nama)} — ${escapeHtml(
-                  prod.nama
-                )} (${formatRupiah(prod.harga)})</option>`
+                `<option value="${escapeHtml(prod.id)}">${escapeHtml(tenant.nama)} (${
+                  tenant.area === "ikhwan" ? "Ikhwan" : "Akhwat"
+                }) — ${escapeHtml(prod.nama)} (${formatRupiah(prod.harga)})</option>`
             )
             .join("");
 
@@ -2252,15 +2436,17 @@ const KasirView = (() => {
 
       box.innerHTML = editItems
         .map((it, idx) => {
-          const disableInc = it.isFromOriginal && it.isDeletedProduct && it.qty >= it.origQty;
+          const isLimited = it.isDeletedProduct || it.isHabisProduct;
+          const disableInc = it.isFromOriginal && isLimited && it.qty >= it.origQty;
+          const statusNote = it.isDeletedProduct
+            ? ' <span class="text-muted" style="font-size:11.5px;font-weight:500;">(produk sudah dihapus)</span>'
+            : it.isHabisProduct
+            ? ' <span class="text-muted" style="font-size:11.5px;font-weight:500;">(sedang habis)</span>'
+            : "";
           return `
             <div class="edit-tx-item-row">
               <div class="edit-tx-item-info">
-                <div class="edit-tx-item-name">${escapeHtml(it.nama_produk)}${
-            it.isDeletedProduct
-              ? ' <span class="text-muted" style="font-size:11.5px;font-weight:500;">(produk sudah dihapus)</span>'
-              : ""
-          }</div>
+                <div class="edit-tx-item-name">${escapeHtml(it.nama_produk)}${statusNote}</div>
                 <div class="edit-tx-item-sub">${escapeHtml(it.nama_tenant)} · ${formatRupiah(
             it.harga
           )} × ${it.qty} = <strong>${formatRupiah(it.harga * it.qty)}</strong></div>
@@ -2437,7 +2623,10 @@ const KasirView = (() => {
         if (incBtn) {
           const idx = parseInt(incBtn.dataset.editInc, 10);
           const it = editItems[idx];
-          if (it && !(it.isFromOriginal && it.isDeletedProduct && it.qty >= it.origQty)) {
+          if (
+            it &&
+            !(it.isFromOriginal && (it.isDeletedProduct || it.isHabisProduct) && it.qty >= it.origQty)
+          ) {
             it.qty += 1;
             renderEditItems();
           }
@@ -2460,12 +2649,22 @@ const KasirView = (() => {
         if (!pid) return;
         const prod = state.productMap.get(pid);
         if (!prod) return;
+        if (prod.ketersediaan === "habis") {
+          showToast(`Produk "${prod.nama}" sedang habis.`, "warning");
+          return;
+        }
         const tenant = state.tenantMap.get(prod.id_tenant);
-        if (!tenant || tenant.area !== state.role) return;
+        if (!tenant) return;
 
         const existing = editItems.find((x) => x.id_produk === pid);
         if (existing) {
-          if (!(existing.isFromOriginal && existing.isDeletedProduct && existing.qty >= existing.origQty)) {
+          if (
+            !(
+              existing.isFromOriginal &&
+              (existing.isDeletedProduct || existing.isHabisProduct) &&
+              existing.qty >= existing.origQty
+            )
+          ) {
             existing.qty += 1;
           }
         } else {
@@ -2533,17 +2732,23 @@ const KasirView = (() => {
   function ensureManageCtrl() {
     if (!state.manageCtrl) {
       const container = document.getElementById("kasir-manage-container");
-      const areaLabel = state.role === "ikhwan" ? "Ikhwan" : "Akhwat";
       state.manageCtrl = createManageListController({
         container,
         prefix: "k",
         topAddBtnId: "kasir-add-tenant-btn",
         emptyAddBtnId: "kasir-empty-add-tenant-btn",
-        emptyMessage: "Tambahkan tenant pertama untuk mulai berjualan di area ini.",
-        getSubText: (tCount, pCount) =>
-          tCount === 0
-            ? `Area ${areaLabel} · belum ada tenant`
-            : `Area ${areaLabel} · ${tCount} tenant · ${pCount} produk`
+        emptyMessage: "Tambahkan tenant pertama untuk mulai berjualan.",
+        showAreaFilter: true,
+        getSubText: (tCount, pCount, areaFilter, totalTenants) => {
+          if (totalTenants === 0) return "Belum ada tenant";
+          const label =
+            areaFilter === "ikhwan"
+              ? "Area Ikhwan"
+              : areaFilter === "akhwat"
+              ? "Area Akhwat"
+              : "Semua area";
+          return `${label} · ${tCount} tenant · ${pCount} produk`;
+        }
       });
     }
     return state.manageCtrl;
@@ -2553,11 +2758,9 @@ const KasirView = (() => {
     const container = document.getElementById("kasir-manage-container");
     if (!container) return;
 
-    const ownTenants = state.tenants.filter((t) => t.area === state.role);
-    const ownTenantIds = new Set(ownTenants.map((t) => t.id));
-    const ownProducts = state.products.filter((p) => ownTenantIds.has(p.id_tenant));
-
-    ensureManageCtrl().sync(ownTenants, ownProducts);
+    ensureManageCtrl().sync(state.tenants, state.products, {
+      areaFilter: state.manageAreaFilter
+    });
   }
 
   function scheduleMasterRender() {
@@ -2606,6 +2809,11 @@ const KasirView = (() => {
 
   function openTenantFormModal(tenant) {
     const isEdit = Boolean(tenant);
+    const defaultArea = isEdit
+      ? tenant.area
+      : state.manageAreaFilter === "akhwat"
+      ? "akhwat"
+      : "ikhwan";
     openModal({
       title: isEdit ? "Edit tenant" : "Tambah tenant",
       bodyHtml: `
@@ -2614,6 +2822,13 @@ const KasirView = (() => {
           <input type="text" id="k-tenant-nama" class="form-control" maxlength="80" value="${escapeHtml(
             isEdit ? tenant.nama : ""
           )}" placeholder="Contoh: Kedai Ikhwan Jaya" />
+        </div>
+        <div class="form-group">
+          <label for="k-tenant-area" class="form-label">Area</label>
+          <select id="k-tenant-area" class="form-control">
+            <option value="ikhwan" ${defaultArea === "ikhwan" ? "selected" : ""}>Ikhwan</option>
+            <option value="akhwat" ${defaultArea === "akhwat" ? "selected" : ""}>Akhwat</option>
+          </select>
         </div>
       `,
       footerButtons: [
@@ -2624,6 +2839,8 @@ const KasirView = (() => {
           isPrimary: true,
           onClick: () => {
             const nama = document.getElementById("k-tenant-nama").value.trim();
+            const areaEl = document.getElementById("k-tenant-area");
+            const area = areaEl && areaEl.value === "akhwat" ? "akhwat" : "ikhwan";
             if (!nama) {
               showToast("Nama tenant wajib diisi.", "error");
               return;
@@ -2637,16 +2854,20 @@ const KasirView = (() => {
                 const t =
                   state.tenantMap.get(MasterSync.resolveId(targetId)) ||
                   state.tenantMap.get(targetId);
-                if (t) t.nama = nama;
+                if (t) {
+                  t.nama = nama;
+                  t.area = area;
+                }
                 refreshMasterViews();
               };
               applyEdit();
               showToast("Tersimpan", "success");
               MasterSync.enqueue({
                 action: "saveTenant",
-                payload: { id: targetId, nama, area: state.role },
+                payload: { id: targetId, nama, area },
                 errorMessage: "Gagal menyimpan tenant. Periksa koneksi lalu coba lagi.",
                 onSuccess: (res) => {
+                  applyServerMasterVersion(res && res.version);
                   if (res && res.tenant) {
                     const t = state.tenantMap.get(res.tenant.id);
                     const changed =
@@ -2668,7 +2889,7 @@ const KasirView = (() => {
               });
             } else {
               const tmpId = "tmp_t_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-              const newTenant = { id: tmpId, nama, area: state.role };
+              const newTenant = { id: tmpId, nama, area };
               const applyAdd = () => {
                 if (!state.tenants.some((t) => t.id === tmpId)) {
                   state.tenants.push({ ...newTenant });
@@ -2680,9 +2901,10 @@ const KasirView = (() => {
               MasterSync.enqueue({
                 action: "saveTenant",
                 tempId: tmpId,
-                payload: { id: "", nama, area: state.role },
+                payload: { id: "", nama, area },
                 errorMessage: "Gagal menambah tenant. Periksa koneksi lalu coba lagi.",
                 onSuccess: (res) => {
+                  applyServerMasterVersion(res && res.version);
                   if (res && res.tenant) {
                     const idx = state.tenants.findIndex((t) => t.id === tmpId);
                     if (idx !== -1) state.tenants[idx] = res.tenant;
@@ -2781,13 +3003,15 @@ const KasirView = (() => {
                 payload: { id: targetId, id_tenant: idTenant, nama, harga },
                 errorMessage: "Gagal menyimpan produk. Periksa koneksi lalu coba lagi.",
                 onSuccess: (res) => {
+                  applyServerMasterVersion(res && res.version);
                   if (res && res.product) {
                     const p = state.productMap.get(res.product.id);
                     const changed =
                       p &&
                       (p.nama !== res.product.nama ||
                         Number(p.harga) !== Number(res.product.harga) ||
-                        p.id_tenant !== res.product.id_tenant);
+                        p.id_tenant !== res.product.id_tenant ||
+                        (p.ketersediaan || "tersedia") !== (res.product.ketersediaan || "tersedia"));
                     if (p) Object.assign(p, res.product);
                     rebuildMasterMaps();
                     if (changed) {
@@ -2805,7 +3029,7 @@ const KasirView = (() => {
               });
             } else {
               const tmpId = "tmp_p_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
-              const newProd = { id: tmpId, id_tenant: idTenant, nama, harga };
+              const newProd = { id: tmpId, id_tenant: idTenant, nama, harga, ketersediaan: "tersedia" };
               const applyAdd = () => {
                 const resolvedTid = MasterSync.resolveId(idTenant);
                 if (!state.products.some((p) => p.id === tmpId)) {
@@ -2821,6 +3045,7 @@ const KasirView = (() => {
                 payload: { id: "", id_tenant: idTenant, nama, harga },
                 errorMessage: "Gagal menambah produk. Periksa koneksi lalu coba lagi.",
                 onSuccess: (res) => {
+                  applyServerMasterVersion(res && res.version);
                   if (res && res.product) {
                     const idx = state.products.findIndex((p) => p.id === tmpId);
                     if (idx !== -1) state.products[idx] = res.product;
@@ -2849,12 +3074,61 @@ const KasirView = (() => {
     }
   }
 
+  function handleToggleProductStock(prod) {
+    const targetId = prod.id;
+    const prevSnapshot = state.products.map((p) => ({ ...p }));
+    const nextStatus = prod.ketersediaan === "habis" ? "tersedia" : "habis";
+
+    const applyToggle = () => {
+      const p =
+        state.productMap.get(MasterSync.resolveId(targetId)) ||
+        state.productMap.get(targetId);
+      if (p) {
+        p.ketersediaan = nextStatus;
+      }
+      refreshMasterViews();
+    };
+
+    applyToggle();
+    showToast(
+      nextStatus === "habis" ? `${prod.nama} ditandai Habis` : `${prod.nama} tersedia lagi`,
+      "success"
+    );
+
+    MasterSync.enqueue({
+      action: "toggleProductStatus",
+      payload: { id: targetId, ketersediaan: nextStatus },
+      errorMessage: "Gagal mengubah status stok produk. Periksa koneksi lalu coba lagi.",
+      onSuccess: (res) => {
+        applyServerMasterVersion(res && res.version);
+        if (res && res.product) {
+          const p = state.productMap.get(res.product.id);
+          const changed =
+            p && (p.ketersediaan || "tersedia") !== (res.product.ketersediaan || "tersedia");
+          if (p) Object.assign(p, res.product);
+          rebuildMasterMaps();
+          if (changed) {
+            refreshMasterViews();
+          } else {
+            markMenuDirtyOrSchedule();
+          }
+        }
+      },
+      onRollback: () => {
+        state.products = prevSnapshot;
+        refreshMasterViews();
+      },
+      onReapply: applyToggle
+    });
+  }
+
   function handleDeleteProductClick(prod) {
     openDeleteProductConfirm({
       product: prod,
       onConfirm: () => {
         const snapshotProducts = state.products.map((p) => ({ ...p }));
         const targetId = prod.id;
+        const snapshotCartQty = state.cart[targetId] > 0 ? state.cart[targetId] : 0;
         const removeOptimistic = () => {
           state.products = state.products.filter((p) => p.id !== targetId);
           delete state.cart[targetId];
@@ -2862,6 +3136,9 @@ const KasirView = (() => {
         };
         const restoreSnapshot = () => {
           state.products = snapshotProducts;
+          if (snapshotCartQty > 0) {
+            state.cart[targetId] = snapshotCartQty;
+          }
           refreshMasterViews();
         };
 
@@ -2875,6 +3152,7 @@ const KasirView = (() => {
               action: "deleteProduct",
               payload: { id: targetId },
               errorMessage: "Gagal menghapus produk. Periksa koneksi lalu coba lagi.",
+              onSuccess: (res) => applyServerMasterVersion(res && res.version),
               onRollback: restoreSnapshot,
               onReapply: removeOptimistic
             });
@@ -2895,6 +3173,12 @@ const KasirView = (() => {
         const snapshotTenants = state.tenants.map((t) => ({ ...t }));
         const snapshotProducts = state.products.map((p) => ({ ...p }));
         const targetId = tenant.id;
+        const snapshotCartByProd = {};
+        state.products.forEach((p) => {
+          if (p.id_tenant === targetId && state.cart[p.id] > 0) {
+            snapshotCartByProd[p.id] = state.cart[p.id];
+          }
+        });
 
         const removeOptimistic = () => {
           state.products = state.products.filter((p) => {
@@ -2913,6 +3197,9 @@ const KasirView = (() => {
         const restoreSnapshot = () => {
           state.tenants = snapshotTenants;
           state.products = snapshotProducts;
+          Object.keys(snapshotCartByProd).forEach((pid) => {
+            state.cart[pid] = snapshotCartByProd[pid];
+          });
           refreshMasterViews();
         };
 
@@ -2926,6 +3213,7 @@ const KasirView = (() => {
               action: "deleteTenant",
               payload: { id: targetId, mode },
               errorMessage: "Gagal menghapus tenant. Periksa koneksi lalu coba lagi.",
+              onSuccess: (res) => applyServerMasterVersion(res && res.version),
               onRollback: restoreSnapshot,
               onReapply: removeOptimistic
             });

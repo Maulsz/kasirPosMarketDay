@@ -129,3 +129,15 @@ async function api(action, payload = {}) {
     throw err;
   }
 }
+
+/**
+ * Mengambil pembaruan master data (tenant & produk) berdasarkan versi terakhir di klien.
+ * Jika tidak ada perubahan di server, backend mengembalikan `{ changed: false, version }`.
+ */
+async function fetchMasterData(version) {
+  const payload = {};
+  if (version !== undefined && version !== null && version !== "") {
+    payload.version = version;
+  }
+  return api("getMaster", payload);
+}

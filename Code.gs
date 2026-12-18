@@ -32,13 +32,13 @@
  *    - Jika muncul peringatan "Google hasn't verified this app":
  *      Klik tulisan `Advanced` (Lanjutan) di kiri bawah -> klik
  *      `Go to Market Day API (unsafe)` -> klik `Allow` (Izinkan).
- *    - Fungsi `setupSheets` akan membuat 4 tab wajib (`Tenant`, `Produk`,
- *      `Transaksi`, `Detail`), menerapkan format tabel rapi, rumus VLOOKUP
- *      kolom `nama_tenant` di `Produk`, serta 2 tenant & beberapa produk contoh
- *      bila tab masih kosong. Jika tab `Transaksi` sudah ada dari versi
- *      sebelumnya namun belum memiliki kolom `metode` / `bukti` / `diubah`,
- *      `setupSheets` akan menambahkan kolom tersebut tanpa menghapus data lama
- *      (baris lama otomatis diisi metode `tunai`).
+ *    - Fungsi `setupSheets` akan membuat 5 tab (`Tenant`, `Produk`,
+ *      `Transaksi`, `Detail`, `Log`), menerapkan format tabel rapi, rumus
+ *      VLOOKUP kolom `nama_tenant` di `Produk`, serta 2 tenant & beberapa
+ *      produk contoh bila tab masih kosong. Jika tab `Transaksi` sudah ada
+ *      dari versi sebelumnya namun belum memiliki kolom `metode` / `bukti` /
+ *      `diubah`, `setupSheets` akan menambahkan kolom tersebut tanpa menghapus
+ *      data lama (baris lama otomatis diisi metode `tunai`).
  *    - IZIN GOOGLE DRIVE (`izinkanDrive`): Karena backend menyimpan foto bukti
  *      QRIS ke folder Google Drive (`Bukti Transaksi Market Day`), pilih dan
  *      jalankan fungsi `izinkanDrive` (atau `setupSheets`) di dropdown toolbar
@@ -49,15 +49,18 @@
  *      publik) dan hanya dapat dibuka oleh Admin melalui aplikasi web.
  *    - CATATAN MIGRASI DARI VERSI LAMA: Jika spreadsheet Anda masih memakai
  *      struktur kolom master `status` versi lama di `Tenant`/`Produk`, hapus
- *      tab lama tersebut dulu lalu jalankan `setupSheets` lagi.
+ *      tab lama tersebut dulu lalu jalankan `setupSheets` lagi. Tab `Tenant`
+ *      dan `Produk` yang sudah mengikuti struktur baru tidak diubah isinya.
  *
  * 4. ATUR 3 PASSWORD BERBEDA DI SCRIPT PROPERTIES (WAJIB)
  *    - Klik ikon roda gigi `Project Settings` (Setelan Proyek) di menu kiri.
  *    - Gulir ke bawah ke bagian `Script Properties` -> klik `Add script property`.
  *    - Tambahkan 3 properti berikut satu per satu (perhatikan huruf besarnya):
- *        1) Property: PASS_IKHWAN  | Value: (password unik untuk Kasir Ikhwan)
- *        2) Property: PASS_AKHWAT  | Value: (password unik untuk Kasir Akhwat)
+ *        1) Property: PASS_KASIR1  | Value: (password unik untuk Kasir 1)
+ *        2) Property: PASS_KASIR2  | Value: (password unik untuk Kasir 2)
  *        3) Property: PASS_ADMIN   | Value: (password unik untuk Admin)
+ *      (Catatan kompatibilitas: jika PASS_KASIR1 / PASS_KASIR2 belum diisi,
+ *       server otomatis memakai PASS_IKHWAN / PASS_AKHWAT bila masih ada.)
  *    - PENTING: Ketiga password WAJIB berbeda satu sama lain karena sistem
  *      mengenali peran pengguna langsung dari password yang dimasukkan.
  *      Buat password Admin lebih panjang serta sulit ditebak (min 8 karakter).
@@ -107,8 +110,8 @@
  *      Jika memakai proyek terpisah di script.google.com, pastikan `SPREADSHEET_ID`
  *      sudah diisi dengan benar.
  *    - Error properti password belum diisi / tidak boleh sama:
- *      Periksa `Project Settings > Script Properties`, pastikan `PASS_IKHWAN`,
- *      `PASS_AKHWAT`, dan `PASS_ADMIN` ketiganya terisi dan nilainya berbeda.
+ *      Periksa `Project Settings > Script Properties`, pastikan `PASS_KASIR1`,
+ *      `PASS_KASIR2`, dan `PASS_ADMIN` ketiganya terisi dan nilainya berbeda.
  *    - Data tenant/produk tidak muncul setelah diedit langsung di Sheet:
  *      Backend memakai CacheService agar cepat. Edit lewat aplikasi (atau
  *      jalankan fungsi `hapusCacheMaster` di editor Apps Script).
@@ -136,20 +139,21 @@ var SHEET_DETAIL = 'Detail';
 var SHEET_LOG = 'Log';
 
 var HEADERS_TENANT = ['id', 'nama', 'area'];
-var HEADERS_PRODUK = ['id', 'id_tenant', 'nama_tenant', 'nama', 'harga'];
+var HEADERS_PRODUK = ['id', 'id_tenant', 'nama_tenant', 'nama', 'harga', 'ketersediaan'];
 var HEADERS_TRANSAKSI = ['no_pesanan', 'waktu', 'kasir', 'metode', 'total', 'bayar', 'kembalian', 'status', 'bukti', 'diubah'];
 var HEADERS_DETAIL = ['no_pesanan', 'id_tenant', 'nama_tenant', 'id_produk', 'nama_produk', 'harga', 'qty', 'subtotal'];
 var HEADERS_LOG = ['waktu', 'aksi', 'no_pesanan', 'kasir', 'metode', 'total', 'oleh', 'keterangan'];
 
 var PROP_NEXT_TENANT = 'NEXT_TENANT_NO';
 var PROP_NEXT_PRODUCT = 'NEXT_PRODUCT_NO';
-var PROP_LAST_ORDER_IKH = 'LAST_ORDER_IKH';
-var PROP_LAST_ORDER_AKH = 'LAST_ORDER_AKH';
+var PROP_MASTER_VERSION = 'MASTER_VERSION';
+var PROP_LAST_ORDER_K1 = 'LAST_ORDER_K1';
+var PROP_LAST_ORDER_K2 = 'LAST_ORDER_K2';
 var PROP_BUKTI_FOLDER_ID = 'BUKTI_FOLDER_ID';
 var BUKTI_FOLDER_NAME = 'Bukti Transaksi Market Day';
 var MAX_BUKTI_BYTES = 1048576; // Maksimal 1 MB (1024 * 1024 byte)
 
-var CACHE_MASTER_KEY = 'md_master_data_v2';
+var CACHE_MASTER_KEY = 'md_master_data_v3';
 var CACHE_MASTER_TTL = 3600; // 1 jam
 var TOKEN_TTL_SECONDS = 21600; // 6 jam
 var LOCK_TIMEOUT_MS = 10000; // 10 detik
@@ -284,28 +288,32 @@ function setupSheets() {
         id_tenant: 'T001',
         nama_tenant: buildProductTenantFormula_(2, pColMap, tMap),
         nama: 'Es Teh Manis',
-        harga: 5000
+        harga: 5000,
+        ketersediaan: 'tersedia'
       }),
       buildRowByColMap_(pColMap, pCols, {
         id: 'P002',
         id_tenant: 'T001',
         nama_tenant: buildProductTenantFormula_(3, pColMap, tMap),
         nama: 'Nasi Bakar Ayam',
-        harga: 15000
+        harga: 15000,
+        ketersediaan: 'tersedia'
       }),
       buildRowByColMap_(pColMap, pCols, {
         id: 'P003',
         id_tenant: 'T002',
         nama_tenant: buildProductTenantFormula_(4, pColMap, tMap),
         nama: 'Dimsum Mentai (4 pcs)',
-        harga: 12000
+        harga: 12000,
+        ketersediaan: 'tersedia'
       }),
       buildRowByColMap_(pColMap, pCols, {
         id: 'P004',
         id_tenant: 'T002',
         nama_tenant: buildProductTenantFormula_(5, pColMap, tMap),
         nama: 'Jus Mangga Segar',
-        harga: 8000
+        harga: 8000,
+        ketersediaan: 'tersedia'
       })
     ];
     produkSheet.getRange(2, 1, contohProduk.length, pCols).setValues(contohProduk);
@@ -325,9 +333,10 @@ function setupSheets() {
   var logSheet = ensureSheetStructure_(ss, SHEET_LOG, HEADERS_LOG);
   formatSheetAppearance_(logSheet, SHEET_LOG, HEADERS_LOG);
 
-  // Pastikan penghitung ID monotonik sudah terinisialisasi dari data awal
+  // Pastikan penghitung ID monotonik dan MASTER_VERSION sudah terinisialisasi
   ensureSequenceFloor_(ss, PROP_NEXT_TENANT, 'T');
   ensureSequenceFloor_(ss, PROP_NEXT_PRODUCT, 'P');
+  getMasterVersion_();
 
   hapusCacheMaster();
   Logger.log('Setup dan pemformatan 5 tab selesai.');
@@ -390,6 +399,21 @@ function ensureSheetStructure_(ss, name, expectedHeaders) {
   }
 
   var colMap = getColumnMap_(sheet);
+
+  // Migrasi aman tab Produk yang sudah ada: tambahkan kolom ketersediaan bila belum ada
+  if (name === SHEET_PRODUK) {
+    var baseProdHeaders = ['id', 'id_tenant', 'nama_tenant', 'nama', 'harga'];
+    var hasAllProdBase = baseProdHeaders.every(function (h) {
+      return Boolean(colMap[h]);
+    });
+    var allProdAllowed = existingTrimmed.every(function (h) {
+      return expectedHeaders.indexOf(h) !== -1;
+    });
+    if (hasAllProdBase && allProdAllowed) {
+      ensureProdukAvailabilityCol_(sheet);
+      return sheet;
+    }
+  }
 
   // Migrasi aman tab Transaksi lama: tambahkan kolom metode / bukti / diubah bila belum ada
   if (name === SHEET_TRANSAKSI) {
@@ -495,6 +519,7 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
     kasir: 90,
     metode: 85,
     status: 90,
+    ketersediaan: 105,
     bukti: 260,
     diubah: 210,
     no_pesanan: 110,
@@ -518,7 +543,7 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
     }
     var dataColRange = sheet.getRange(2, cIdx, dataRowCount, 1);
 
-    if (colKey === 'id' || colKey === 'id_tenant' || colKey === 'id_produk' || colKey === 'area' || colKey === 'kasir' || colKey === 'metode' || colKey === 'status' || colKey === 'no_pesanan' || colKey === 'waktu' || colKey === 'aksi' || colKey === 'oleh') {
+    if (colKey === 'id' || colKey === 'id_tenant' || colKey === 'id_produk' || colKey === 'area' || colKey === 'kasir' || colKey === 'metode' || colKey === 'status' || colKey === 'ketersediaan' || colKey === 'no_pesanan' || colKey === 'waktu' || colKey === 'aksi' || colKey === 'oleh') {
       dataColRange.setHorizontalAlignment('center');
     } else if (colKey === 'harga' || colKey === 'total' || colKey === 'bayar' || colKey === 'kembalian' || colKey === 'subtotal') {
       dataColRange.setHorizontalAlignment('right').setNumberFormat('"Rp"#,##0');
@@ -546,6 +571,13 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
         .build();
       sheet.getRange(2, colMap.harga, dataRowCount, 1).setDataValidation(hargaRule);
     }
+    if (colMap.ketersediaan) {
+      var availRule = SpreadsheetApp.newDataValidation()
+        .requireValueInList(['tersedia', 'habis'], true)
+        .setAllowInvalid(false)
+        .build();
+      sheet.getRange(2, colMap.ketersediaan, dataRowCount, 1).setDataValidation(availRule);
+    }
     if (colMap.nama_tenant) {
       sheet.getRange(1, colMap.nama_tenant).setNote('Otomatis dari tab Tenant, jangan diubah manual');
       sheet.getRange(2, colMap.nama_tenant, dataRowCount, 1)
@@ -569,7 +601,7 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
   if (sheetName === SHEET_TRANSAKSI) {
     if (colMap.kasir) {
       var kasirRule = SpreadsheetApp.newDataValidation()
-        .requireValueInList(['ikhwan', 'akhwat'], true)
+        .requireValueInList(['kasir1', 'kasir2'], true)
         .setAllowInvalid(false)
         .build();
       sheet.getRange(2, colMap.kasir, dataRowCount, 1).setDataValidation(kasirRule);
@@ -599,6 +631,14 @@ function formatSheetAppearance_(sheet, sheetName, expectedHeaders) {
         .build();
       sheet.setConditionalFormatRules([batalRule]);
     }
+  }
+
+  if (sheetName === SHEET_LOG && colMap.kasir) {
+    var logKasirRule = SpreadsheetApp.newDataValidation()
+      .requireValueInList(['kasir1', 'kasir2'], true)
+      .setAllowInvalid(false)
+      .build();
+    sheet.getRange(2, colMap.kasir, dataRowCount, 1).setDataValidation(logKasirRule);
   }
 }
 
@@ -681,6 +721,8 @@ function doPost(e) {
         return handleLogout_(token);
       case 'bootstrap':
         return handleBootstrap_(session);
+      case 'getMaster':
+        return handleGetMaster_(session, payload);
       case 'saveTransaction':
         return handleSaveTransaction_(session, payload);
       case 'getRiwayat':
@@ -695,6 +737,8 @@ function doPost(e) {
         return handleSaveTenant_(session, payload);
       case 'saveProduct':
         return handleSaveProduct_(session, payload);
+      case 'toggleProductStatus':
+        return handleToggleProductStatus_(session, payload);
       case 'deleteProduct':
         return handleDeleteProduct_(session, payload);
       case 'deleteTenant':
@@ -767,13 +811,13 @@ function handleLogin_(payload) {
   }
 
   var props = PropertiesService.getScriptProperties();
-  var passIkhwan = props.getProperty('PASS_IKHWAN');
-  var passAkhwat = props.getProperty('PASS_AKHWAT');
+  var passKasir1 = props.getProperty('PASS_KASIR1') || props.getProperty('PASS_IKHWAN');
+  var passKasir2 = props.getProperty('PASS_KASIR2') || props.getProperty('PASS_AKHWAT');
   var passAdmin = props.getProperty('PASS_ADMIN');
 
   var missingProps = [];
-  if (!passIkhwan) missingProps.push('PASS_IKHWAN');
-  if (!passAkhwat) missingProps.push('PASS_AKHWAT');
+  if (!passKasir1) missingProps.push('PASS_KASIR1');
+  if (!passKasir2) missingProps.push('PASS_KASIR2');
   if (!passAdmin) missingProps.push('PASS_ADMIN');
 
   if (missingProps.length > 0) {
@@ -783,20 +827,20 @@ function handleLogin_(payload) {
     );
   }
 
-  var sameIA = constantTimeEquals_(passIkhwan, passAkhwat);
-  var sameIAd = constantTimeEquals_(passIkhwan, passAdmin);
-  var sameAAd = constantTimeEquals_(passAkhwat, passAdmin);
-  if (sameIA || sameIAd || sameAAd) {
-    return jsonError_('Password Ikhwan/Akhwat/Admin tidak boleh sama, periksa Script Properties');
+  var same12 = constantTimeEquals_(passKasir1, passKasir2);
+  var same1Ad = constantTimeEquals_(passKasir1, passAdmin);
+  var same2Ad = constantTimeEquals_(passKasir2, passAdmin);
+  if (same12 || same1Ad || same2Ad) {
+    return jsonError_('Password Kasir 1/Kasir 2/Admin tidak boleh sama, periksa Script Properties');
   }
 
-  var matchIkhwan = constantTimeEquals_(password, passIkhwan);
-  var matchAkhwat = constantTimeEquals_(password, passAkhwat);
+  var matchKasir1 = constantTimeEquals_(password, passKasir1);
+  var matchKasir2 = constantTimeEquals_(password, passKasir2);
   var matchAdmin = constantTimeEquals_(password, passAdmin);
 
   var role = '';
-  if (matchIkhwan) role = 'ikhwan';
-  if (matchAkhwat) role = 'akhwat';
+  if (matchKasir1) role = 'kasir1';
+  if (matchKasir2) role = 'kasir2';
   if (matchAdmin) role = 'admin';
 
   if (!role) {
@@ -852,7 +896,7 @@ function validateToken_(token) {
   if (!raw) return null;
   try {
     var session = JSON.parse(raw);
-    if (!session || (session.role !== 'ikhwan' && session.role !== 'akhwat' && session.role !== 'admin')) {
+    if (!session || (session.role !== 'kasir1' && session.role !== 'kasir2' && session.role !== 'admin')) {
       return null;
     }
     return session;
@@ -875,6 +919,46 @@ function getAppConfig_() {
   return {
     nama_event: String(NAMA_EVENT || 'Market Day').trim() || 'Market Day'
   };
+}
+
+function normalizeAvailability_(rawVal) {
+  return String(rawVal || '').trim().toLowerCase() === 'habis' ? 'habis' : 'tersedia';
+}
+
+function ensureProdukAvailabilityCol_(sheet) {
+  if (!sheet) return {};
+  var colMap = getColumnMap_(sheet);
+  if (colMap.ketersediaan) return colMap;
+  var curLastCol = Math.max(sheet.getLastColumn(), 5);
+  var newCol = curLastCol + 1;
+  sheet.getRange(1, newCol).setValue('ketersediaan');
+  var dataRows = sheet.getLastRow() - 1;
+  if (dataRows > 0) {
+    var fill = [];
+    for (var i = 0; i < dataRows; i++) {
+      fill.push(['tersedia']);
+    }
+    sheet.getRange(2, newCol, dataRows, 1).setValues(fill);
+  }
+  return getColumnMap_(sheet);
+}
+
+function getMasterVersion_() {
+  var props = PropertiesService.getScriptProperties();
+  var raw = props.getProperty(PROP_MASTER_VERSION);
+  var ver = parseInt(raw, 10);
+  if (isNaN(ver) || ver < 1) {
+    ver = 1;
+    props.setProperty(PROP_MASTER_VERSION, '1');
+  }
+  return ver;
+}
+
+function bumpMasterVersion_() {
+  var props = PropertiesService.getScriptProperties();
+  var nextVer = getMasterVersion_() + 1;
+  props.setProperty(PROP_MASTER_VERSION, String(nextVer));
+  return nextVer;
 }
 
 function getMasterData_() {
@@ -950,6 +1034,7 @@ function readProducts_(ss) {
   var cTenant = (colMap.id_tenant || 2) - 1;
   var cNama = (colMap.nama || 4) - 1;
   var cHarga = (colMap.harga || 5) - 1;
+  var cAvail = colMap.ketersediaan ? colMap.ketersediaan - 1 : -1;
 
   for (var i = 0; i < rows.length; i++) {
     var id = String(rows[i][cId] || '').trim();
@@ -959,6 +1044,7 @@ function readProducts_(ss) {
       id_tenant: String(rows[i][cTenant] || '').trim(),
       nama: String(rows[i][cNama] || '').trim(),
       harga: Math.round(Number(rows[i][cHarga]) || 0),
+      ketersediaan: cAvail >= 0 ? normalizeAvailability_(rows[i][cAvail]) : 'tersedia',
       _row: i + 2
     });
   }
@@ -966,8 +1052,27 @@ function readProducts_(ss) {
 }
 
 /**
+ * Mengembalikan label tampilan baku untuk setiap peran pengguna.
+ */
+function getRoleLabel_(role) {
+  if (role === 'kasir1') return 'Kasir 1';
+  if (role === 'kasir2') return 'Kasir 2';
+  if (role === 'admin') return 'Admin';
+  return String(role || '');
+}
+
+/**
+ * Mengembalikan awalan nomor pesanan per kasir ('K1-' atau 'K2-').
+ */
+function getOrderPrefix_(role) {
+  if (role === 'kasir1') return 'K1-';
+  if (role === 'kasir2') return 'K2-';
+  return '';
+}
+
+/**
  * Menyusun data awal sesuai peran pengguna.
- * Untuk kasir: HANYA mengirimkan tenant & produk di area kasir itu sendiri.
+ * Untuk kasir: mengirimkan SEMUA tenant & produk (kedua area).
  */
 function buildBootstrapPayload_(role) {
   var master = getMasterData_();
@@ -976,31 +1081,26 @@ function buildBootstrapPayload_(role) {
     return computeAdminData_(master);
   }
 
-  var visibleTenantIds = {};
-  var filteredTenants = [];
-
+  var allTenants = [];
   for (var i = 0; i < master.tenants.length; i++) {
     var t = master.tenants[i];
-    if (t.area !== role) continue;
-    visibleTenantIds[t.id] = true;
-    filteredTenants.push({
+    allTenants.push({
       id: t.id,
       nama: t.nama,
       area: t.area
     });
   }
 
-  var filteredProducts = [];
+  var allProducts = [];
   for (var j = 0; j < master.products.length; j++) {
     var p = master.products[j];
-    if (visibleTenantIds[p.id_tenant]) {
-      filteredProducts.push({
-        id: p.id,
-        id_tenant: p.id_tenant,
-        nama: p.nama,
-        harga: p.harga
-      });
-    }
+    allProducts.push({
+      id: p.id,
+      id_tenant: p.id_tenant,
+      nama: p.nama,
+      harga: p.harga,
+      ketersediaan: p.ketersediaan || 'tersedia'
+    });
   }
 
   var ss = getSpreadsheet_();
@@ -1008,16 +1108,72 @@ function buildBootstrapPayload_(role) {
 
   return {
     config: master.config,
-    tenants: filteredTenants,
-    products: filteredProducts,
+    masterVersion: getMasterVersion_(),
+    tenants: allTenants,
+    products: allProducts,
     lastOrderNumber: cashierStats.lastOrderNumber,
     cashierSummary: cashierStats.summary,
     recentTransactions: cashierStats.recentTransactions
   };
 }
 
+/**
+ * Mengembalikan data master (tenant & produk) terbaru beserta versi MASTER_VERSION.
+ * Jika parameter payload.version sama dengan MASTER_VERSION saat ini, langsung
+ * mengembalikan { changed: false, version } tanpa membaca Sheet.
+ */
+function handleGetMaster_(session, payload) {
+  assertRole_(session, ['kasir1', 'kasir2', 'admin']);
+
+  var currentVersion = getMasterVersion_();
+  var hasClientVer =
+    payload &&
+    payload.version !== undefined &&
+    payload.version !== null &&
+    payload.version !== '';
+  var clientVersion = hasClientVer ? Number(payload.version) : -1;
+
+  if (hasClientVer && isFinite(clientVersion) && Math.floor(clientVersion) === clientVersion && clientVersion === currentVersion) {
+    return jsonOk_({
+      changed: false,
+      version: currentVersion
+    });
+  }
+
+  var master = getMasterData_();
+  var tenants = [];
+  for (var i = 0; i < master.tenants.length; i++) {
+    var t = master.tenants[i];
+    tenants.push({
+      id: t.id,
+      nama: t.nama,
+      area: t.area
+    });
+  }
+
+  var products = [];
+  for (var j = 0; j < master.products.length; j++) {
+    var p = master.products[j];
+    products.push({
+      id: p.id,
+      id_tenant: p.id_tenant,
+      nama: p.nama,
+      harga: p.harga,
+      ketersediaan: p.ketersediaan || 'tersedia'
+    });
+  }
+
+  return jsonOk_({
+    changed: true,
+    version: currentVersion,
+    config: master.config,
+    tenants: tenants,
+    products: products
+  });
+}
+
 function getOrderPropKey_(role) {
-  return role === 'ikhwan' ? PROP_LAST_ORDER_IKH : PROP_LAST_ORDER_AKH;
+  return role === 'kasir1' ? PROP_LAST_ORDER_K1 : PROP_LAST_ORDER_K2;
 }
 
 function extractOrderNumber_(noPesanan, prefix) {
@@ -1045,7 +1201,7 @@ function updateLastOrderProp_(role, orderNum) {
 function readCashierTransactionsAndSummary_(ss, role, limitCount) {
   var txSheet = ss.getSheetByName(SHEET_TRANSAKSI);
   var detailSheet = ss.getSheetByName(SHEET_DETAIL);
-  var prefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
+  var prefix = getOrderPrefix_(role);
 
   var lastOrderNumber = 0;
   var propVal = parseInt(PropertiesService.getScriptProperties().getProperty(getOrderPropKey_(role)), 10);
@@ -1175,10 +1331,10 @@ function getCashierStatsAndRecent_(ss, role) {
 }
 
 /**
- * Mengembalikan seluruh riwayat transaksi milik kasir pemanggil (hanya kasir ikhwan/akhwat).
+ * Mengembalikan seluruh riwayat transaksi milik kasir pemanggil (hanya kasir1/kasir2).
  */
 function handleGetRiwayat_(session) {
-  assertRole_(session, ['ikhwan', 'akhwat']);
+  assertRole_(session, ['kasir1', 'kasir2']);
   var ss = getSpreadsheet_();
   var res = readCashierTransactionsAndSummary_(ss, session.role, 0);
   return jsonOk_({
@@ -1192,16 +1348,16 @@ function handleGetRiwayat_(session) {
 // ============================================================================
 
 function handleSaveTransaction_(session, payload) {
-  assertRole_(session, ['ikhwan', 'akhwat']);
+  assertRole_(session, ['kasir1', 'kasir2']);
 
   var role = session.role;
-  var expectedPrefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
+  var expectedPrefix = getOrderPrefix_(role);
   var noPesanan = sanitizeText_(payload.no_pesanan, 30);
 
   if (!noPesanan || noPesanan.indexOf(expectedPrefix) !== 0) {
-    return jsonError_('Nomor pesanan tidak valid untuk kasir ' + role + '.');
+    return jsonError_('Nomor pesanan tidak valid untuk ' + getRoleLabel_(role) + '.');
   }
-  if (!/^(IKH|AKH)-\d{3,}$/.test(noPesanan)) {
+  if (!/^K[12]-\d{3,}$/.test(noPesanan)) {
     return jsonError_('Format nomor pesanan harus seperti ' + expectedPrefix + '001.');
   }
 
@@ -1274,8 +1430,8 @@ function handleSaveTransaction_(session, payload) {
     if (!tenant) {
       return jsonError_('Produk sudah dihapus. Muat ulang daftar produk.');
     }
-    if (tenant.area !== role) {
-      return jsonError_('Produk "' + prod.nama + '" berasal dari area lain dan tidak dapat dipesan di kasir ' + role + '.');
+    if (prod.ketersediaan === 'habis') {
+      return jsonError_('Produk "' + prod.nama + '" sedang habis. Muat ulang daftar produk.');
     }
 
     var itemQty = mergedQty[pid];
@@ -1417,14 +1573,14 @@ function handleSaveTransaction_(session, payload) {
  * Metode pembayaran tidak dapat diubah.
  */
 function handleUpdateTransaction_(session, payload) {
-  assertRole_(session, ['ikhwan', 'akhwat']);
+  assertRole_(session, ['kasir1', 'kasir2']);
 
   var role = session.role;
-  var expectedPrefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
+  var expectedPrefix = getOrderPrefix_(role);
   var noPesanan = sanitizeText_(payload.no_pesanan, 30);
 
-  if (!noPesanan || noPesanan.indexOf(expectedPrefix) !== 0 || !/^(IKH|AKH)-\d{3,}$/.test(noPesanan)) {
-    return jsonError_('Nomor pesanan tidak valid untuk kasir ' + role + '.');
+  if (!noPesanan || noPesanan.indexOf(expectedPrefix) !== 0 || !/^K[12]-\d{3,}$/.test(noPesanan)) {
+    return jsonError_('Nomor pesanan tidak valid untuk ' + getRoleLabel_(role) + '.');
   }
 
   var rawItems = payload.items;
@@ -1569,12 +1725,17 @@ function handleUpdateTransaction_(session, payload) {
       var snap = existingSnapByProd[pid];
       var liveProd = productMap[pid];
       var liveTenant = liveProd ? tenantMap[liveProd.id_tenant] : null;
-      var isLiveInArea = Boolean(liveProd && liveTenant && liveTenant.area === role);
+      var isLiveProduct = Boolean(liveProd && liveTenant);
+      var isHabisProduct = Boolean(liveProd && liveProd.ketersediaan === 'habis');
 
       if (snap) {
         // Produk sudah ada di Detail: pertahankan harga & nama snapshot lama
-        if (!isLiveInArea && newQty > snap.qty) {
-          return jsonError_('Produk "' + snap.nama_produk + '" sudah dihapus, jumlahnya tidak boleh ditambah.');
+        if ((!isLiveProduct || isHabisProduct) && newQty > snap.qty) {
+          return jsonError_(
+            isHabisProduct
+              ? 'Produk "' + snap.nama_produk + '" sedang habis, jumlahnya tidak boleh ditambah.'
+              : 'Produk "' + snap.nama_produk + '" sudah dihapus, jumlahnya tidak boleh ditambah.'
+          );
         }
         var snapSubtotal = snap.harga * newQty;
         totalServer += snapSubtotal;
@@ -1588,12 +1749,12 @@ function handleUpdateTransaction_(session, payload) {
           subtotal: snapSubtotal
         });
       } else {
-        // Produk baru: wajib ada di Produk dan milik area kasir
+        // Produk baru: wajib ada di Produk, Tenant tersedia, dan stok tidak habis
         if (!liveProd || !liveTenant) {
           return jsonError_('Produk baru yang dipilih tidak ditemukan atau sudah dihapus.');
         }
-        if (liveTenant.area !== role) {
-          return jsonError_('Produk "' + liveProd.nama + '" berasal dari area lain dan tidak dapat ditambahkan di kasir ' + role + '.');
+        if (isHabisProduct) {
+          return jsonError_('Produk "' + liveProd.nama + '" sedang habis dan tidak dapat ditambahkan.');
         }
         var liveHarga = Math.round(Number(liveProd.harga));
         if (!isFinite(liveHarga) || liveHarga < 0) {
@@ -1630,13 +1791,10 @@ function handleUpdateTransaction_(session, payload) {
       kembalianServer = bayarServer - totalServer;
     }
 
-    // Hapus baris Detail lama dari paling bawah ke atas
-    rowsToDelete.sort(function (a, b) { return b - a; });
-    for (var delIdx = 0; delIdx < rowsToDelete.length; delIdx++) {
-      detailSheet.deleteRow(rowsToDelete[delIdx]);
+    // Siapkan seluruh baris Detail baru dan Transaksi terbarui sebelum menghapus baris Detail lama
+    if (validatedItems.length === 0) {
+      return jsonError_('Minimal harus ada 1 item dalam pesanan.');
     }
-
-    // Tulis Detail baru dengan SATU kali setValues
     var newDetailRows = [];
     for (var m = 0; m < validatedItems.length; m++) {
       var vi = validatedItems[m];
@@ -1651,8 +1809,9 @@ function handleUpdateTransaction_(session, payload) {
         subtotal: vi.subtotal
       }));
     }
-    var detailLastRow = detailSheet.getLastRow();
-    detailSheet.getRange(detailLastRow + 1, 1, newDetailRows.length, detailColsCount).setValues(newDetailRows);
+    if (newDetailRows.length === 0) {
+      return jsonError_('Gagal menyiapkan rincian pesanan baru.');
+    }
 
     var diubahText = appendDiubahEntry_(foundRowValues[txCol.diubah ? txCol.diubah - 1 : -1] || '', 'diedit', role);
     var updatedTxRow = [];
@@ -1665,6 +1824,16 @@ function handleUpdateTransaction_(session, payload) {
     if (txCol.diubah) {
       updatedTxRow[txCol.diubah - 1] = diubahText;
     }
+
+    // Hapus baris Detail lama dari paling bawah ke atas setelah seluruh data baru siap
+    rowsToDelete.sort(function (a, b) { return b - a; });
+    for (var delIdx = 0; delIdx < rowsToDelete.length; delIdx++) {
+      detailSheet.deleteRow(rowsToDelete[delIdx]);
+    }
+
+    // Tulis Detail baru dan perbarui Transaksi dengan SATU kali setValues per sheet
+    var detailLastRow = detailSheet.getLastRow();
+    detailSheet.getRange(detailLastRow + 1, 1, newDetailRows.length, detailColsCount).setValues(newDetailRows);
     txSheet.getRange(foundRow, 1, 1, txColsCount).setValues([updatedTxRow]);
 
     SpreadsheetApp.flush();
@@ -1730,14 +1899,14 @@ function getOrCreateBuktiFolder_() {
  * dan mencatat link-nya ke kolom bukti di tab Transaksi. Idempoten per no_pesanan.
  */
 function handleUploadBukti_(session, payload) {
-  assertRole_(session, ['ikhwan', 'akhwat']);
+  assertRole_(session, ['kasir1', 'kasir2']);
 
   var role = session.role;
-  var expectedPrefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
+  var expectedPrefix = getOrderPrefix_(role);
   var noPesanan = sanitizeText_(payload.no_pesanan, 30);
 
-  if (!noPesanan || noPesanan.indexOf(expectedPrefix) !== 0 || !/^(IKH|AKH)-\d{3,}$/.test(noPesanan)) {
-    return jsonError_('Nomor pesanan tidak valid untuk kasir ' + role + '.');
+  if (!noPesanan || noPesanan.indexOf(expectedPrefix) !== 0 || !/^K[12]-\d{3,}$/.test(noPesanan)) {
+    return jsonError_('Nomor pesanan tidak valid untuk ' + getRoleLabel_(role) + '.');
   }
 
   var rawImage = String(payload.image_base64 || '').trim();
@@ -2012,7 +2181,7 @@ function extractIdNumber_(rawId, prefix) {
 }
 
 function handleSaveTenant_(session, payload) {
-  assertRole_(session, ['ikhwan', 'akhwat', 'admin']);
+  assertRole_(session, ['kasir1', 'kasir2', 'admin']);
 
   var id = String(payload.id || '').trim();
   var nama = sanitizeText_(payload.nama, 80);
@@ -2020,9 +2189,6 @@ function handleSaveTenant_(session, payload) {
 
   if (!nama) {
     return jsonError_('Nama tenant wajib diisi.');
-  }
-  if (session.role !== 'admin') {
-    area = session.role;
   }
   if (area !== 'ikhwan' && area !== 'akhwat') {
     return jsonError_('Area tenant harus "ikhwan" atau "akhwat".');
@@ -2055,17 +2221,13 @@ function handleSaveTenant_(session, payload) {
       if (!target) {
         return jsonError_('Tenant tidak ditemukan.');
       }
-      if (session.role !== 'admin' && target.area !== session.role) {
-        return jsonError_('Akses ditolak: Kasir tidak boleh mengubah tenant dari area lain.');
-      }
-      var finalArea = session.role === 'admin' ? area : target.area;
       var editRow = buildRowByColMap_(colMap, numCols, {
         id: target.id,
         nama: cleanName,
-        area: finalArea
+        area: area
       });
       sheet.getRange(target._row, 1, 1, numCols).setValues([editRow]);
-      savedTenant = { id: target.id, nama: cleanName, area: finalArea };
+      savedTenant = { id: target.id, nama: cleanName, area: area };
     } else {
       var newId = getNextSequenceId_(ss, PROP_NEXT_TENANT, 'T');
       var lastRow = sheet.getLastRow();
@@ -2078,16 +2240,17 @@ function handleSaveTenant_(session, payload) {
       savedTenant = { id: newId, nama: cleanName, area: area };
     }
 
+    var masterVersion = bumpMasterVersion_();
     SpreadsheetApp.flush();
     hapusCacheMaster();
-    return jsonOk_({ tenant: savedTenant });
+    return jsonOk_({ tenant: savedTenant, version: masterVersion });
   } finally {
     lock.releaseLock();
   }
 }
 
 function handleSaveProduct_(session, payload) {
-  assertRole_(session, ['ikhwan', 'akhwat', 'admin']);
+  assertRole_(session, ['kasir1', 'kasir2', 'admin']);
 
   var id = String(payload.id || '').trim();
   var idTenant = String(payload.id_tenant || '').trim();
@@ -2113,9 +2276,6 @@ function handleSaveProduct_(session, payload) {
   if (!targetTenant) {
     return jsonError_('Tenant tidak ditemukan.');
   }
-  if (session.role !== 'admin' && targetTenant.area !== session.role) {
-    return jsonError_('Akses ditolak: Anda hanya dapat mengelola produk tenant di area Anda.');
-  }
 
   var lock = LockService.getScriptLock();
   try {
@@ -2128,7 +2288,7 @@ function handleSaveProduct_(session, payload) {
     var ss = getSpreadsheet_();
     var sheet = ss.getSheetByName(SHEET_PRODUK);
     var tenantSheet = ss.getSheetByName(SHEET_TENANT);
-    var pColMap = getColumnMap_(sheet);
+    var pColMap = ensureProdukAvailabilityCol_(sheet);
     var tColMap = getColumnMap_(tenantSheet);
     var numCols = Math.max(sheet.getLastColumn(), HEADERS_PRODUK.length);
     var products = readProducts_(ss);
@@ -2146,37 +2306,109 @@ function handleSaveProduct_(session, payload) {
       if (!targetProd) {
         return jsonError_('Produk tidak ditemukan.');
       }
-      var oldTenant = tenantMap[targetProd.id_tenant];
-      if (session.role !== 'admin' && (!oldTenant || oldTenant.area !== session.role)) {
-        return jsonError_('Akses ditolak: Anda tidak dapat mengubah produk dari area lain.');
-      }
+      var keepAvail = payload.ketersediaan !== undefined
+        ? normalizeAvailability_(payload.ketersediaan)
+        : (targetProd.ketersediaan || 'tersedia');
       // Pertahankan rumus VLOOKUP pada kolom nama_tenant (tidak menulis nilai manual)
       var editRow = buildRowByColMap_(pColMap, numCols, {
         id: targetProd.id,
         id_tenant: idTenant,
         nama_tenant: buildProductTenantFormula_(targetProd._row, pColMap, tColMap),
         nama: cleanName,
-        harga: harga
+        harga: harga,
+        ketersediaan: keepAvail
       });
       sheet.getRange(targetProd._row, 1, 1, numCols).setValues([editRow]);
-      savedProd = { id: targetProd.id, id_tenant: idTenant, nama: cleanName, harga: harga };
+      savedProd = { id: targetProd.id, id_tenant: idTenant, nama: cleanName, harga: harga, ketersediaan: keepAvail };
     } else {
       var newId = getNextSequenceId_(ss, PROP_NEXT_PRODUCT, 'P');
       var nextRow = sheet.getLastRow() + 1;
+      var newAvail = normalizeAvailability_(payload.ketersediaan);
       var newRow = buildRowByColMap_(pColMap, numCols, {
         id: newId,
         id_tenant: idTenant,
         nama_tenant: buildProductTenantFormula_(nextRow, pColMap, tColMap),
         nama: cleanName,
-        harga: harga
+        harga: harga,
+        ketersediaan: newAvail
       });
       sheet.getRange(nextRow, 1, 1, numCols).setValues([newRow]);
-      savedProd = { id: newId, id_tenant: idTenant, nama: cleanName, harga: harga };
+      savedProd = { id: newId, id_tenant: idTenant, nama: cleanName, harga: harga, ketersediaan: newAvail };
     }
+
+    var masterVersion = bumpMasterVersion_();
+    SpreadsheetApp.flush();
+    hapusCacheMaster();
+    return jsonOk_({ product: savedProd, version: masterVersion });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Mengubah status ketersediaan produk ("tersedia" <-> "habis").
+ * Dapat diakses oleh Kasir 1, Kasir 2, dan Admin.
+ */
+function handleToggleProductStatus_(session, payload) {
+  assertRole_(session, ['kasir1', 'kasir2', 'admin']);
+
+  var id = String(payload.id || '').trim();
+  if (!id) {
+    return jsonError_('ID produk wajib diisi.');
+  }
+
+  var hasExplicitStatus = payload.ketersediaan !== undefined && payload.ketersediaan !== null && payload.ketersediaan !== '';
+  var explicitStatus = hasExplicitStatus ? String(payload.ketersediaan).trim().toLowerCase() : '';
+  if (hasExplicitStatus && explicitStatus !== 'tersedia' && explicitStatus !== 'habis') {
+    return jsonError_('Status ketersediaan produk harus "tersedia" atau "habis".');
+  }
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(LOCK_TIMEOUT_MS);
+  } catch (e) {
+    return jsonError_('Server sedang sibuk. Periksa koneksi lalu coba lagi.');
+  }
+
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ss.getSheetByName(SHEET_PRODUK);
+    if (!sheet) {
+      return jsonError_('Tab Produk tidak ditemukan.');
+    }
+    var pColMap = ensureProdukAvailabilityCol_(sheet);
+    var products = readProducts_(ss);
+    var targetProd = null;
+    for (var i = 0; i < products.length; i++) {
+      if (products[i].id === id) {
+        targetProd = products[i];
+        break;
+      }
+    }
+    if (!targetProd) {
+      return jsonError_('Produk tidak ditemukan.');
+    }
+
+    var currentStatus = targetProd.ketersediaan || 'tersedia';
+    var nextStatus = hasExplicitStatus
+      ? explicitStatus
+      : (currentStatus === 'habis' ? 'tersedia' : 'habis');
+
+    sheet.getRange(targetProd._row, pColMap.ketersediaan).setValue(nextStatus);
+    var masterVersion = bumpMasterVersion_();
 
     SpreadsheetApp.flush();
     hapusCacheMaster();
-    return jsonOk_({ product: savedProd });
+    return jsonOk_({
+      product: {
+        id: targetProd.id,
+        id_tenant: targetProd.id_tenant,
+        nama: targetProd.nama,
+        harga: targetProd.harga,
+        ketersediaan: nextStatus
+      },
+      version: masterVersion
+    });
   } finally {
     lock.releaseLock();
   }
@@ -2186,17 +2418,11 @@ function handleSaveProduct_(session, payload) {
  * Menghapus baris produk secara permanen dari sheet Produk.
  */
 function handleDeleteProduct_(session, payload) {
-  assertRole_(session, ['ikhwan', 'akhwat', 'admin']);
+  assertRole_(session, ['kasir1', 'kasir2', 'admin']);
 
   var id = String(payload.id || '').trim();
   if (!id) {
     return jsonError_('ID produk wajib diisi.');
-  }
-
-  var cachedMaster = getMasterData_();
-  var tenantMap = {};
-  for (var t = 0; t < cachedMaster.tenants.length; t++) {
-    tenantMap[cachedMaster.tenants[t].id] = cachedMaster.tenants[t];
   }
 
   var lock = LockService.getScriptLock();
@@ -2221,28 +2447,16 @@ function handleDeleteProduct_(session, payload) {
       return jsonError_('Produk tidak ditemukan.');
     }
 
-    var prodTenant = tenantMap[targetProd.id_tenant];
-    if (!prodTenant) {
-      var tenantsFresh = readTenants_(ss);
-      for (var tf = 0; tf < tenantsFresh.length; tf++) {
-        if (tenantsFresh[tf].id === targetProd.id_tenant) {
-          prodTenant = tenantsFresh[tf];
-          break;
-        }
-      }
-    }
-    if (session.role !== 'admin' && (!prodTenant || prodTenant.area !== session.role)) {
-      return jsonError_('Akses ditolak: Anda hanya dapat menghapus produk di area Anda.');
-    }
-
     ensureSequenceFloor_(ss, PROP_NEXT_PRODUCT, 'P');
     prodSheet.deleteRow(targetProd._row);
 
+    var masterVersion = bumpMasterVersion_();
     SpreadsheetApp.flush();
     hapusCacheMaster();
     return jsonOk_({
       deletedTenantIds: [],
-      deletedProductIds: [id]
+      deletedProductIds: [id],
+      version: masterVersion
     });
   } finally {
     lock.releaseLock();
@@ -2254,7 +2468,7 @@ function handleDeleteProduct_(session, payload) {
  * atau hanya baris produknya saja (mode: "produk_saja") dari bawah ke atas.
  */
 function handleDeleteTenant_(session, payload) {
-  assertRole_(session, ['ikhwan', 'akhwat', 'admin']);
+  assertRole_(session, ['kasir1', 'kasir2', 'admin']);
 
   var id = String(payload.id || '').trim();
   var mode = String(payload.mode || 'semua').trim().toLowerCase();
@@ -2290,9 +2504,6 @@ function handleDeleteTenant_(session, payload) {
     if (!targetTenant) {
       return jsonError_('Tenant tidak ditemukan.');
     }
-    if (session.role !== 'admin' && targetTenant.area !== session.role) {
-      return jsonError_('Akses ditolak: Anda hanya dapat menghapus tenant di area Anda.');
-    }
 
     var rowsToDelete = [];
     for (var k = 0; k < products.length; k++) {
@@ -2320,13 +2531,15 @@ function handleDeleteTenant_(session, payload) {
       deletedTenantIds.push(id);
     }
 
+    var masterVersion = bumpMasterVersion_();
     SpreadsheetApp.flush();
     hapusCacheMaster();
     return jsonOk_({
       mode: mode,
       tenantId: id,
       deletedTenantIds: deletedTenantIds,
-      deletedProductIds: deletedProductIds
+      deletedProductIds: deletedProductIds,
+      version: masterVersion
     });
   } finally {
     lock.releaseLock();
@@ -2357,7 +2570,13 @@ function computeAdminData_(master) {
     return { id: t.id, nama: t.nama, area: t.area };
   });
   var products = master.products.map(function (p) {
-    return { id: p.id, id_tenant: p.id_tenant, nama: p.nama, harga: p.harga };
+    return {
+      id: p.id,
+      id_tenant: p.id_tenant,
+      nama: p.nama,
+      harga: p.harga,
+      ketersediaan: p.ketersediaan || 'tersedia'
+    };
   });
 
   var tenantMap = {};
@@ -2380,14 +2599,14 @@ function computeAdminData_(master) {
   var totalUangMasuk = 0;
   var totalTunai = 0;
   var totalQris = 0;
-  var uangKasirIkhwan = 0;
-  var tunaiKasirIkhwan = 0;
-  var qrisKasirIkhwan = 0;
-  var uangKasirAkhwat = 0;
-  var tunaiKasirAkhwat = 0;
-  var qrisKasirAkhwat = 0;
-  var pesananIkhwan = 0;
-  var pesananAkhwat = 0;
+  var uangKasir1 = 0;
+  var tunaiKasir1 = 0;
+  var qrisKasir1 = 0;
+  var uangKasir2 = 0;
+  var tunaiKasir2 = 0;
+  var qrisKasir2 = 0;
+  var pesananKasir1 = 0;
+  var pesananKasir2 = 0;
 
   var batalJumlah = 0;
   var batalTotalUang = 0;
@@ -2460,21 +2679,21 @@ function computeAdminData_(master) {
         } else {
           totalTunai += total;
         }
-        if (kasir === 'ikhwan') {
-          uangKasirIkhwan += total;
-          pesananIkhwan += 1;
-          if (txMetode === 'qris') qrisKasirIkhwan += total;
-          else tunaiKasirIkhwan += total;
-        } else if (kasir === 'akhwat') {
-          uangKasirAkhwat += total;
-          pesananAkhwat += 1;
-          if (txMetode === 'qris') qrisKasirAkhwat += total;
-          else tunaiKasirAkhwat += total;
+        if (kasir === 'kasir1') {
+          uangKasir1 += total;
+          pesananKasir1 += 1;
+          if (txMetode === 'qris') qrisKasir1 += total;
+          else tunaiKasir1 += total;
+        } else if (kasir === 'kasir2') {
+          uangKasir2 += total;
+          pesananKasir2 += 1;
+          if (txMetode === 'qris') qrisKasir2 += total;
+          else tunaiKasir2 += total;
         }
       } else if (txStatus === 'batal') {
         batalJumlah += 1;
         batalTotalUang += total;
-        if (txObj.batalOleh === 'ikhwan' || txObj.batalOleh === 'akhwat') {
+        if (txObj.batalOleh === 'kasir1' || txObj.batalOleh === 'kasir2') {
           batalOlehKasir += 1;
         } else if (txObj.batalOleh === 'admin') {
           batalOlehAdmin += 1;
@@ -2521,14 +2740,10 @@ function computeAdminData_(master) {
 
       if (activeTxSet[dNo]) {
         if (!tenantRecapMap[idTenant]) {
-          var inferArea = '-';
-          if (txMap[dNo] && (txMap[dNo].kasir === 'ikhwan' || txMap[dNo].kasir === 'akhwat')) {
-            inferArea = txMap[dNo].kasir;
-          }
           tenantRecapMap[idTenant] = {
             id: idTenant,
             nama: namaTenantDetail || idTenant,
-            area: inferArea,
+            area: '-',
             dihapus: true,
             jumlahPesanan: 0,
             jumlahItem: 0,
@@ -2567,6 +2782,7 @@ function computeAdminData_(master) {
 
   return {
     config: master.config,
+    masterVersion: getMasterVersion_(),
     tenants: tenants,
     products: products,
     recap: {
@@ -2574,14 +2790,14 @@ function computeAdminData_(master) {
       totalUangMasuk: totalUangMasuk,
       totalTunai: totalTunai,
       totalQris: totalQris,
-      uangKasirIkhwan: uangKasirIkhwan,
-      tunaiKasirIkhwan: tunaiKasirIkhwan,
-      qrisKasirIkhwan: qrisKasirIkhwan,
-      uangKasirAkhwat: uangKasirAkhwat,
-      tunaiKasirAkhwat: tunaiKasirAkhwat,
-      qrisKasirAkhwat: qrisKasirAkhwat,
-      pesananIkhwan: pesananIkhwan,
-      pesananAkhwat: pesananAkhwat,
+      uangKasir1: uangKasir1,
+      tunaiKasir1: tunaiKasir1,
+      qrisKasir1: qrisKasir1,
+      uangKasir2: uangKasir2,
+      tunaiKasir2: tunaiKasir2,
+      qrisKasir2: qrisKasir2,
+      pesananKasir1: pesananKasir1,
+      pesananKasir2: pesananKasir2,
       dibatalkan: {
         jumlah: batalJumlah,
         totalUang: batalTotalUang,
@@ -2596,7 +2812,7 @@ function computeAdminData_(master) {
 }
 
 function handleCancelTransaction_(session, payload) {
-  assertRole_(session, ['ikhwan', 'akhwat', 'admin']);
+  assertRole_(session, ['kasir1', 'kasir2', 'admin']);
 
   var role = session.role;
   var noPesanan = String(payload.no_pesanan || '').trim();
@@ -2605,7 +2821,7 @@ function handleCancelTransaction_(session, payload) {
   }
 
   if (role !== 'admin') {
-    var expectedPrefix = role === 'ikhwan' ? 'IKH-' : 'AKH-';
+    var expectedPrefix = getOrderPrefix_(role);
     if (noPesanan.indexOf(expectedPrefix) !== 0) {
       return jsonError_('Akses ditolak: Anda hanya dapat membatalkan pesanan milik kasir Anda sendiri.');
     }
@@ -2887,9 +3103,8 @@ function handleDeleteTransaction_(session, payload) {
     var diubah = cDiubah >= 0 ? String(targetRow[cDiubah] || '').trim() : '';
 
     // Jaga agar nomor pesanan terakhir tidak pernah mundur setelah dihapus permanen
-    if (kasir === 'ikhwan' || kasir === 'akhwat') {
-      var prefix = kasir === 'ikhwan' ? 'IKH-' : 'AKH-';
-      updateLastOrderProp_(kasir, extractOrderNumber_(noPesanan, prefix));
+    if (kasir === 'kasir1' || kasir === 'kasir2') {
+      updateLastOrderProp_(kasir, extractOrderNumber_(noPesanan, getOrderPrefix_(kasir)));
     }
 
     // Kumpulkan nomor baris Detail yang cocok
@@ -2968,6 +3183,7 @@ function handleDeleteCancelledTransactions_(session, payload) {
     if (!txSheet || txSheet.getLastRow() <= 1) {
       var emptyData = computeAdminData_(getMasterData_());
       emptyData.jumlah = 0;
+      emptyData.fotoGagalDipindah = 0;
       return jsonOk_(emptyData);
     }
 
@@ -2997,9 +3213,8 @@ function handleDeleteCancelledTransactions_(session, payload) {
       var buktiLink = cBukti >= 0 ? String(txRows[i][cBukti] || '').trim() : '';
       var diubah = cDiubah >= 0 ? String(txRows[i][cDiubah] || '').trim() : '';
 
-      if (kasir === 'ikhwan' || kasir === 'akhwat') {
-        var prefix = kasir === 'ikhwan' ? 'IKH-' : 'AKH-';
-        updateLastOrderProp_(kasir, extractOrderNumber_(noPesanan, prefix));
+      if (kasir === 'kasir1' || kasir === 'kasir2') {
+        updateLastOrderProp_(kasir, extractOrderNumber_(noPesanan, getOrderPrefix_(kasir)));
       }
 
       cancelledNoSet[noPesanan] = true;
@@ -3017,6 +3232,7 @@ function handleDeleteCancelledTransactions_(session, payload) {
     if (cancelledItems.length === 0) {
       var noCancelData = computeAdminData_(getMasterData_());
       noCancelData.jumlah = 0;
+      noCancelData.fotoGagalDipindah = 0;
       return jsonOk_(noCancelData);
     }
 
@@ -3045,10 +3261,14 @@ function handleDeleteCancelledTransactions_(session, payload) {
     var logColsCount = Math.max(logSheet.getLastColumn(), HEADERS_LOG.length);
     var nowWaktu = formatTimestamp_(new Date());
     var logRows = [];
+    var fotoGagalDipindah = 0;
 
     for (var k = 0; k < cancelledItems.length; k++) {
       var item = cancelledItems[k];
       var fotoStatus = trashBuktiFile_(item.buktiLink);
+      if (fotoStatus === 'gagal dipindah') {
+        fotoGagalDipindah++;
+      }
       var ketText = (item.diubah ? 'Riwayat: ' + item.diubah + ' | ' : '') + 'Foto: ' + fotoStatus;
       logRows.push(buildRowByColMap_(logCol, logColsCount, {
         waktu: nowWaktu,
@@ -3069,6 +3289,7 @@ function handleDeleteCancelledTransactions_(session, payload) {
     var master = getMasterData_();
     var adminData = computeAdminData_(master);
     adminData.jumlah = cancelledItems.length;
+    adminData.fotoGagalDipindah = fotoGagalDipindah;
     return jsonOk_(adminData);
   } finally {
     lock.releaseLock();
@@ -3077,7 +3298,7 @@ function handleDeleteCancelledTransactions_(session, payload) {
 
 /**
  * Menghapus seluruh baris Transaksi & Detail (khusus Admin, konfirmasi kata "RESET").
- * Mengosongkan penghitung nomor pesanan (LAST_ORDER_IKH, LAST_ORDER_AKH) agar mulai 001 lagi.
+ * Mengosongkan penghitung nomor pesanan (LAST_ORDER_K1, LAST_ORDER_K2) agar mulai 001 lagi.
  * TIDAK menyentuh penghitung ID (NEXT_TENANT_NO, NEXT_PRODUCT_NO), tab Log, maupun foto bukti di Drive.
  */
 function handleResetData_(session, payload) {
@@ -3108,8 +3329,10 @@ function handleResetData_(session, payload) {
     }
 
     var props = PropertiesService.getScriptProperties();
-    props.deleteProperty(PROP_LAST_ORDER_IKH);
-    props.deleteProperty(PROP_LAST_ORDER_AKH);
+    props.deleteProperty(PROP_LAST_ORDER_K1);
+    props.deleteProperty(PROP_LAST_ORDER_K2);
+    props.deleteProperty('LAST_ORDER_IKH');
+    props.deleteProperty('LAST_ORDER_AKH');
 
     SpreadsheetApp.flush();
     var master = getMasterData_();
@@ -3184,14 +3407,14 @@ function extractLastBatalInfo_(diubahText) {
   for (var i = parts.length - 1; i >= 0; i--) {
     var entry = parts[i].trim();
     if (!entry) continue;
-    var match = /^(.*?)\s*\|\s*batal\s+oleh\s+(ikhwan|akhwat|admin)\b/i.exec(entry);
+    var match = /^(.*?)\s*\|\s*batal\s+oleh\s+(kasir1|kasir2|admin)\b/i.exec(entry);
     if (match) {
       return {
         batalOleh: match[2].toLowerCase(),
         batalPada: String(match[1] || '').trim()
       };
     }
-    var roleOnlyMatch = /\bbatal\s+oleh\s+(ikhwan|akhwat|admin)\b/i.exec(entry);
+    var roleOnlyMatch = /\bbatal\s+oleh\s+(kasir1|kasir2|admin)\b/i.exec(entry);
     if (roleOnlyMatch) {
       return {
         batalOleh: roleOnlyMatch[1].toLowerCase(),

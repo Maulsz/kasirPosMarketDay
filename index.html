@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="Aplikasi kasir Market Day sekolah: catat pesanan, hitung kembalian, dan rekap uang tenant." />
-  <meta name="theme-color" content="#123b33" />
+  <meta name="theme-color" content="#3D4743" />
   <title>Kasir Market Day</title>
   <!-- Tema default: kertas. Tema kedua (dark) tetap tersedia lewat ?theme=dark -->
   <link rel="icon" type="image/svg+xml" href="favicon.svg" id="app-favicon" />
@@ -59,7 +59,7 @@
       </div>
 
       <div class="panel login-box">
-        <p class="login-sub">Masuk dengan password dari panitia. Kasir Ikhwan, Kasir Akhwat, dan Admin memakai password masing-masing.</p>
+        <p class="login-sub">Masuk dengan password dari panitia. Kasir 1, Kasir 2, dan Admin memakai password masing-masing.</p>
 
         <div id="login-config-warning" class="inline-notice hidden">
           Konfigurasi belum selesai. Buka <code>js/config.js</code> dan isi <code>API_URL</code> dengan link Web App Apps Script.
@@ -164,7 +164,7 @@
             </svg>
           </span>
           <div class="topbar-title-group">
-            <h1 id="kasir-role-title" class="page-title">Kasir Ikhwan</h1>
+            <h1 id="kasir-role-title" class="page-title">Kasir 1</h1>
             <span id="kasir-event-title" class="event-tag">Market Day</span>
           </div>
         </div>
@@ -234,7 +234,7 @@
             <div class="nota-header">
               <div class="nota-title-wrap">
                 <span class="nota-label">Nota</span>
-                <strong id="kasir-next-order" class="nota-number">IKH-001</strong>
+                <strong id="kasir-next-order" class="nota-number">K1-001</strong>
                 <span id="cart-item-count" class="nota-count hidden">0 item</span>
               </div>
               <button type="button" id="cart-clear-btn" class="btn-text-action text-danger">

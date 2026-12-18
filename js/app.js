@@ -1,7 +1,7 @@
 /**
  * Logika utama aplikasi, manajemen sesi, modal, toast, dan antrean master.
  * Catatan penyimpanan:
- * - Token Kasir (ikhwan/akhwat) disimpan di sessionStorage saja.
+ * - Token Kasir (kasir1/kasir2) disimpan di sessionStorage saja.
  * - Token Admin disimpan hanya di variabel memori (hilang saat refresh).
  * - Tidak menggunakan localStorage sama sekali.
  */
@@ -11,6 +11,17 @@ const rupiahFormatter = new Intl.NumberFormat("id-ID");
 
 let adminMemoryToken = "";
 let currentUserRole = "";
+
+function kasirLabel(role) {
+  if (role === "kasir1") return "Kasir 1";
+  if (role === "kasir2") return "Kasir 2";
+  if (role === "admin") return "Admin";
+  return role ? String(role) : "-";
+}
+
+function isKasirRole(role) {
+  return role === "kasir1" || role === "kasir2";
+}
 
 function formatRupiah(angka) {
   const num = Math.round(Number(angka) || 0);
@@ -344,8 +355,9 @@ function unlockPageScroll() {
   }
 }
 
-function openModal({ title, bodyHtml, footerButtons = [] }) {
+function openModal({ title, bodyHtml, footerButtons = [], cardClass = "" }) {
   const backdrop = document.getElementById("modal-backdrop");
+  const cardEl = backdrop ? backdrop.querySelector(".modal-card") : null;
   const titleEl = document.getElementById("modal-title");
   const bodyEl = document.getElementById("modal-body");
   const footerEl = document.getElementById("modal-footer");
@@ -355,6 +367,10 @@ function openModal({ title, bodyHtml, footerButtons = [] }) {
   modalBusy = false;
   if (!backdrop.classList.contains("open")) {
     modalTriggerEl = document.activeElement;
+  }
+
+  if (cardEl) {
+    cardEl.className = cardClass ? `modal-card ${cardClass}` : "modal-card";
   }
 
   titleEl.textContent = title || "";
@@ -467,7 +483,7 @@ function closeModal(force = false) {
 // ============================================================================
 
 function setStationTheme(role) {
-  const stasiun = role === "ikhwan" || role === "akhwat" ? role : "admin";
+  const stasiun = isKasirRole(role) ? role : "admin";
   document.documentElement.setAttribute("data-stasiun", stasiun);
   document.body.setAttribute("data-stasiun", stasiun);
 }
@@ -593,7 +609,8 @@ const MasterSync = (() => {
             actionLabel: "Coba lagi",
             onAction: () => {
               if (typeof job.onReapply === "function") job.onReapply();
-              enqueue(job);
+              queue.unshift(job);
+              processNext();
             }
           }
         );
@@ -606,6 +623,88 @@ const MasterSync = (() => {
   return { enqueue, scheduleUndoDelete, resolveId, hasPending, reset };
 })();
 
+/**
+ * Penjadwal polling master data setiap 20 detik (jeda otomatis saat tab/layar tidak aktif).
+ */
+function createMasterPoller({ onPoll, intervalMs = 20000 }) {
+  let active = false;
+  let inFlight = false;
+  let timerId = null;
+  let lastPollAt = 0;
+  let visibilityBound = false;
+
+  function scheduleNext(delayMs) {
+    clearTimeout(timerId);
+    timerId = null;
+    if (!active) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    timerId = setTimeout(runTick, Math.max(500, delayMs));
+  }
+
+  async function runTick() {
+    if (!active || inFlight) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    clearTimeout(timerId);
+    timerId = null;
+    inFlight = true;
+    try {
+      if (typeof onPoll === "function") {
+        await onPoll();
+      }
+    } catch (ignore) {
+    } finally {
+      inFlight = false;
+      lastPollAt = Date.now();
+      if (active && (typeof document === "undefined" || document.visibilityState !== "hidden")) {
+        scheduleNext(intervalMs);
+      }
+    }
+  }
+
+  function handleVisibilityChange() {
+    if (!active) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      clearTimeout(timerId);
+      timerId = null;
+      return;
+    }
+    const elapsed = Date.now() - lastPollAt;
+    if (elapsed >= intervalMs) {
+      runTick();
+    } else {
+      scheduleNext(intervalMs - elapsed);
+    }
+  }
+
+  function start() {
+    active = true;
+    lastPollAt = Date.now();
+    if (!visibilityBound && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+      visibilityBound = true;
+    }
+    scheduleNext(intervalMs);
+  }
+
+  function stop() {
+    active = false;
+    inFlight = false;
+    clearTimeout(timerId);
+    timerId = null;
+    if (visibilityBound && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      visibilityBound = false;
+    }
+  }
+
+  function noteSync() {
+    lastPollAt = Date.now();
+    if (active) scheduleNext(intervalMs);
+  }
+
+  return { start, stop, noteSync, runNow: runTick };
+}
+
 // ============================================================================
 // PEMBARUAN BERKUNCI DAFTAR TENANT & PRODUK (TANPA TULIS ULANG INNERHTML)
 // ============================================================================
@@ -616,19 +715,25 @@ function createManageListController({
   topAddBtnId,
   emptyAddBtnId,
   emptyMessage,
+  showAreaFilter = false,
   getSubText
 }) {
   const editTenantKey = `${prefix}EditTenant`;
   const delTenantKey = `${prefix}DelTenant`;
   const addProdKey = `${prefix}AddProd`;
+  const toggleProdKey = `${prefix}ToggleProd`;
   const editProdKey = `${prefix}EditProd`;
   const delProdKey = `${prefix}DelProd`;
   const addTenantKey = `${prefix}AddTenant`;
+  const areaFilterKey = `${prefix}ManageFilter`;
 
   let shellInitialized = false;
   let subEl = null;
+  let filterWrapEl = null;
+  let filterEmptyEl = null;
   let emptyEl = null;
   let listEl = null;
+  const filterBtns = new Map();
   const tenantRefs = new Map();
   const productRefs = new Map();
 
@@ -662,6 +767,29 @@ function createManageListController({
 
     headerBar.appendChild(copy);
     headerBar.appendChild(topAddBtn);
+    panel.appendChild(headerBar);
+
+    if (showAreaFilter) {
+      filterWrapEl = makeEl("div", "manage-filter-bar hidden");
+      filterWrapEl.setAttribute("role", "group");
+      filterWrapEl.setAttribute("aria-label", "Filter area tenant");
+      [
+        { key: "semua", label: "Semua" },
+        { key: "ikhwan", label: "Ikhwan" },
+        { key: "akhwat", label: "Akhwat" }
+      ].forEach((opt) => {
+        const fBtn = makeEl(
+          "button",
+          `btn btn-sm ${opt.key === "semua" ? "btn-primary" : "btn-outline"}`,
+          opt.label
+        );
+        fBtn.type = "button";
+        fBtn.dataset[areaFilterKey] = opt.key;
+        filterWrapEl.appendChild(fBtn);
+        filterBtns.set(opt.key, fBtn);
+      });
+      panel.appendChild(filterWrapEl);
+    }
 
     emptyEl = makeEl("div", "empty-state-cta hidden");
     const emptyP = makeEl("p", "", emptyMessage);
@@ -673,10 +801,16 @@ function createManageListController({
     emptyEl.appendChild(emptyP);
     emptyEl.appendChild(emptyAddBtn);
 
+    filterEmptyEl = makeEl(
+      "p",
+      "empty-state hidden",
+      "Belum ada tenant di area ini."
+    );
+
     listEl = makeEl("div", "manage-tenant-list");
 
-    panel.appendChild(headerBar);
     panel.appendChild(emptyEl);
+    panel.appendChild(filterEmptyEl);
     panel.appendChild(listEl);
 
     container.textContent = "";
@@ -790,15 +924,19 @@ function createManageListController({
   }
 
   function createProductRow(prod) {
-    const rowEl = makeEl("div", "manage-prod-row");
+    const isHabis = prod.ketersediaan === "habis";
+    const rowEl = makeEl("div", `manage-prod-row${isHabis ? " is-habis" : ""}`);
     rowEl.dataset.prodId = prod.id;
 
     const mainEl = makeEl("div", "manage-prod-main");
     const nameWrap = makeEl("div", "manage-prod-name-wrap");
     const nameEl = makeEl("span", "manage-prod-name", prod.nama);
+    const habisEl = makeEl("span", "habis-tag", "Habis");
+    habisEl.classList.toggle("hidden", !isHabis);
     const savingEl = makeEl("span", "saving-tag", "(Menyimpan...)");
     savingEl.classList.toggle("hidden", !prod.id.startsWith("tmp_"));
     nameWrap.appendChild(nameEl);
+    nameWrap.appendChild(habisEl);
     nameWrap.appendChild(savingEl);
 
     const priceEl = makeEl("span", "manage-prod-price", formatRupiah(prod.harga));
@@ -806,12 +944,23 @@ function createManageListController({
     mainEl.appendChild(priceEl);
 
     const actions = makeEl("div", "manage-row-actions");
+    const toggleBtn = makeEl(
+      "button",
+      `btn-text-action manage-stock-btn${isHabis ? " text-aksen" : ""}`,
+      isHabis ? "Tersedia" : "Habis"
+    );
+    toggleBtn.type = "button";
+    toggleBtn.dataset[toggleProdKey] = prod.id;
+    toggleBtn.setAttribute("aria-pressed", isHabis ? "true" : "false");
+    toggleBtn.title = isHabis ? "Tandai produk tersedia lagi" : "Tandai produk habis";
+
     const editBtn = makeEl("button", "btn-text-action", "Edit");
     editBtn.type = "button";
     editBtn.dataset[editProdKey] = prod.id;
     const delBtn = makeEl("button", "btn-text-action text-danger", "Hapus");
     delBtn.type = "button";
     delBtn.dataset[delProdKey] = prod.id;
+    actions.appendChild(toggleBtn);
     actions.appendChild(editBtn);
     actions.appendChild(delBtn);
 
@@ -821,8 +970,10 @@ function createManageListController({
     return {
       rowEl,
       nameEl,
+      habisEl,
       savingEl,
       priceEl,
+      toggleBtn,
       editBtn,
       delBtn,
       tenantId: prod.id_tenant
@@ -830,18 +981,31 @@ function createManageListController({
   }
 
   function updateProductRow(ref, prod) {
+    const isHabis = prod.ketersediaan === "habis";
     ref.tenantId = prod.id_tenant;
     if (ref.rowEl.dataset.prodId !== prod.id) {
       ref.rowEl.dataset.prodId = prod.id;
     }
+    ref.rowEl.classList.toggle("is-habis", isHabis);
     if (ref.nameEl.textContent !== prod.nama) {
       ref.nameEl.textContent = prod.nama;
     }
+    ref.habisEl.classList.toggle("hidden", !isHabis);
     ref.savingEl.classList.toggle("hidden", !prod.id.startsWith("tmp_"));
     const priceText = formatRupiah(prod.harga);
     if (ref.priceEl.textContent !== priceText) {
       ref.priceEl.textContent = priceText;
     }
+    if (ref.toggleBtn.dataset[toggleProdKey] !== prod.id) {
+      ref.toggleBtn.dataset[toggleProdKey] = prod.id;
+    }
+    const nextToggleLabel = isHabis ? "Tersedia" : "Habis";
+    if (ref.toggleBtn.textContent !== nextToggleLabel) {
+      ref.toggleBtn.textContent = nextToggleLabel;
+    }
+    ref.toggleBtn.classList.toggle("text-aksen", isHabis);
+    ref.toggleBtn.setAttribute("aria-pressed", isHabis ? "true" : "false");
+    ref.toggleBtn.title = isHabis ? "Tandai produk tersedia lagi" : "Tandai produk habis";
     if (ref.editBtn.dataset[editProdKey] !== prod.id) {
       ref.editBtn.dataset[editProdKey] = prod.id;
     }
@@ -850,13 +1014,31 @@ function createManageListController({
     }
   }
 
-  function sync(tenants, products) {
+  function sync(tenants, products, opts = {}) {
     if (!container) return;
     ensureShell();
 
     const safeTenants = Array.isArray(tenants) ? tenants : [];
     const safeProducts = Array.isArray(products) ? products : [];
-    const tenantIdSet = new Set(safeTenants.map((t) => t.id));
+    const areaFilter =
+      showAreaFilter && (opts.areaFilter === "ikhwan" || opts.areaFilter === "akhwat")
+        ? opts.areaFilter
+        : "semua";
+
+    if (filterWrapEl) {
+      filterWrapEl.classList.toggle("hidden", safeTenants.length === 0);
+      filterBtns.forEach((btn, key) => {
+        const isActive = key === areaFilter;
+        btn.classList.toggle("btn-primary", isActive);
+        btn.classList.toggle("btn-outline", !isActive);
+      });
+    }
+
+    const visibleTenants =
+      areaFilter === "semua"
+        ? safeTenants
+        : safeTenants.filter((t) => t.area === areaFilter);
+    const tenantIdSet = new Set(visibleTenants.map((t) => t.id));
 
     const productsByTenant = new Map();
     const visibleProdIdSet = new Set();
@@ -875,7 +1057,13 @@ function createManageListController({
       arr.push(prod);
     }
 
-    const nextSubText = getSubText(safeTenants.length, visibleProductCount);
+    const nextSubText = getSubText(
+      visibleTenants.length,
+      visibleProductCount,
+      areaFilter,
+      safeTenants.length,
+      safeProducts.length
+    );
     if (subEl && subEl.textContent !== nextSubText) {
       subEl.textContent = nextSubText;
     }
@@ -896,15 +1084,23 @@ function createManageListController({
 
     if (safeTenants.length === 0) {
       emptyEl.classList.remove("hidden");
+      if (filterEmptyEl) filterEmptyEl.classList.add("hidden");
       listEl.classList.add("hidden");
       return;
     }
 
     emptyEl.classList.add("hidden");
+    if (visibleTenants.length === 0) {
+      if (filterEmptyEl) filterEmptyEl.classList.remove("hidden");
+      listEl.classList.add("hidden");
+      return;
+    }
+
+    if (filterEmptyEl) filterEmptyEl.classList.add("hidden");
     listEl.classList.remove("hidden");
 
-    for (let i = 0; i < safeTenants.length; i++) {
-      const tenant = safeTenants[i];
+    for (let i = 0; i < visibleTenants.length; i++) {
+      const tenant = visibleTenants[i];
       const tProds = productsByTenant.get(tenant.id) || [];
 
       let tRef = tenantRefs.get(tenant.id);
@@ -973,18 +1169,7 @@ function createManageListController({
       productRefs.delete(tmpId);
       productRefs.set(realRecord.id, pRef);
 
-      pRef.tenantId = realRecord.id_tenant;
-      pRef.rowEl.dataset.prodId = realRecord.id;
-      pRef.editBtn.dataset[editProdKey] = realRecord.id;
-      pRef.delBtn.dataset[delProdKey] = realRecord.id;
-      if (pRef.nameEl.textContent !== realRecord.nama) {
-        pRef.nameEl.textContent = realRecord.nama;
-      }
-      const priceText = formatRupiah(realRecord.harga);
-      if (pRef.priceEl.textContent !== priceText) {
-        pRef.priceEl.textContent = priceText;
-      }
-      pRef.savingEl.classList.add("hidden");
+      updateProductRow(pRef, realRecord);
       return true;
     }
 
@@ -994,8 +1179,11 @@ function createManageListController({
   function reset() {
     tenantRefs.clear();
     productRefs.clear();
+    filterBtns.clear();
     shellInitialized = false;
     subEl = null;
+    filterWrapEl = null;
+    filterEmptyEl = null;
     emptyEl = null;
     listEl = null;
     if (container) container.textContent = "";
@@ -1108,7 +1296,7 @@ async function restoreSessionIfAny() {
 
   try {
     const data = await api("bootstrap");
-    if (data && (data.role === "ikhwan" || data.role === "akhwat")) {
+    if (data && isKasirRole(data.role)) {
       currentUserRole = data.role;
       setStationTheme(data.role);
       KasirView.init(data);
@@ -1129,7 +1317,7 @@ async function restoreSessionIfAny() {
 
 async function performLogout(skipQueueCheck = false) {
   const hasTxPending =
-    (currentUserRole === "ikhwan" || currentUserRole === "akhwat") &&
+    isKasirRole(currentUserRole) &&
     KasirView.hasPendingOrFailedQueue();
   const hasMasterPending = MasterSync.hasPending();
 
@@ -1303,7 +1491,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("beforeunload", (e) => {
     const txPending =
-      (currentUserRole === "ikhwan" || currentUserRole === "akhwat") &&
+      isKasirRole(currentUserRole) &&
       KasirView.hasPendingOrFailedQueue();
     if (txPending || MasterSync.hasPending()) {
       e.preventDefault();
