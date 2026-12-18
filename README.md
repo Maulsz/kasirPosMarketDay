@@ -196,3 +196,10 @@ Setelah menjalankan `setupSheets` di editor Apps Script, buka spreadsheet dan pe
    - Buat tenant/produk baru setelah menghapus item dengan ID tertinggi (dan setelah `resetData`): ID baru tetap lanjut naik dan tidak pernah memakai ulang ID lama.
 7. **Tampilan 360px & Keyboard**
    - Pada lebar `360px`, tidak ada scroll horizontal, bilah bawah menampilkan total dan tombol **Bayar** untuk menggulir ke nota, tab indicator selalu berada di tab aktif, modal dapat ditutup lewat `ESC` dan klik luar, dan `prefers-reduced-motion` menghentikan animasi.
+8. **Kelola Tenant & Produk (Tanpa Kedip, Fokus Tetap, & Input Harga)**
+   - Tambahkan dua produk berturut-turut di tab **Kelola tenant & produk** (dan tab **Tenant & produk** admin): baris lain tidak berkedip atau ikut dibuat ulang.
+   - Arahkan kursor (*hover*) atau fokus keyboard ke tombol pada baris lain saat server membalas: status hover/fokus tetap terjaga dan penanda `(Menyimpan...)` hilang tanpa membuat nama produk bergeser/berpindah baris.
+   - Putuskan koneksi internet lalu simpan/edit produk atau tenant: *rollback* mengembalikan tampilan tanpa kedipan seluruh daftar.
+   - Tekan **Hapus** lalu klik **Urungkan** dalam 5 detik: baris kembali di posisinya dan item yang sempat masuk nota ikut pulih bila dibatalkan; bila dihapus melewati 5 detik lalu pindah ke tab **Transaksi**, menu produk dan nota langsung mencerminkan perubahan (tambah, edit nama/harga, maupun hapus).
+   - Gulir daftar panjang lalu tambah/edit item: posisi scroll halaman tidak melompat ke atas.
+   - Uji kolom **Harga (Rp)** di form produk kasir dan admin: mengetik `15000` terformat `15.000`, karakter non-angka (huruf, `.`, `,`, `-`, `e`) dan *paste* non-digit tersaring, maksimal 9 digit, tidak ada panah naik/turun maupun perubahan saat scroll mouse, dan nilai yang tersimpan tetap bilangan bulat.

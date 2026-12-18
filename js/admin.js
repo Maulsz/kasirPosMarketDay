@@ -30,15 +30,23 @@ const AdminView = (() => {
     rekapFilterArea: "semua",
     txFilterStatus: "semua",
     txSearchQuery: "",
+    masterDirty: true,
+    rekapDirty: true,
+    transaksiDirty: true,
+    masterRefreshRaf: 0,
+    pendingMasterRefresh: false,
+    pendingRekapRefresh: false,
+    manageCtrl: null,
     initializedEvents: false
   };
 
   function init(adminData) {
-    applyAdminData(adminData);
     if (!state.initializedEvents) {
       bindEvents();
       state.initializedEvents = true;
     }
+    state.activeTab = "rekap";
+    applyAdminData(adminData);
     switchTab("rekap");
   }
 
@@ -66,6 +74,16 @@ const AdminView = (() => {
     state.rekapFilterArea = "semua";
     state.txFilterStatus = "semua";
     state.txSearchQuery = "";
+    state.masterDirty = true;
+    state.rekapDirty = true;
+    state.transaksiDirty = true;
+    if (state.masterRefreshRaf) {
+      cancelAnimationFrame(state.masterRefreshRaf);
+      state.masterRefreshRaf = 0;
+    }
+    state.pendingMasterRefresh = false;
+    state.pendingRekapRefresh = false;
+    if (state.manageCtrl) state.manageCtrl.reset();
   }
 
   function applyAdminData(data) {
@@ -75,6 +93,10 @@ const AdminView = (() => {
     if (Array.isArray(data.products)) state.products = data.products;
     if (data.recap) state.recap = data.recap;
     if (Array.isArray(data.transactions)) state.transactions = data.transactions;
+
+    state.rekapDirty = state.activeTab !== "rekap";
+    state.transaksiDirty = state.activeTab !== "transaksi";
+    state.masterDirty = state.activeTab !== "master";
 
     renderHeader();
     renderCurrentTab();
@@ -90,6 +112,49 @@ const AdminView = (() => {
     const refreshBtn = document.getElementById("admin-refresh-btn");
     if (refreshBtn) {
       refreshBtn.addEventListener("click", refreshAdminData);
+    }
+
+    // Event delegation tunggal untuk seluruh tab Tenant & produk admin
+    const masterContainer = document.getElementById("admin-tab-master");
+    if (masterContainer) {
+      masterContainer.addEventListener("click", (e) => {
+        if (e.target.closest("[data-a-add-tenant]")) {
+          openAdminTenantModal(null);
+          return;
+        }
+        const editTenantBtn = e.target.closest("[data-a-edit-tenant]");
+        if (editTenantBtn) {
+          const t = state.tenants.find((x) => x.id === editTenantBtn.dataset.aEditTenant);
+          if (t) openAdminTenantModal(t);
+          return;
+        }
+        const delTenantBtn = e.target.closest("[data-a-del-tenant]");
+        if (delTenantBtn) {
+          const t = state.tenants.find((x) => x.id === delTenantBtn.dataset.aDelTenant);
+          if (t) handleAdminDeleteTenant(t);
+          return;
+        }
+        const addProdBtn = e.target.closest("[data-a-add-prod]");
+        if (addProdBtn) {
+          const t = state.tenants.find((x) => x.id === addProdBtn.dataset.aAddProd);
+          if (t) openAdminProductModal(null, t);
+          return;
+        }
+        const editProdBtn = e.target.closest("[data-a-edit-prod]");
+        if (editProdBtn) {
+          const p = state.products.find((x) => x.id === editProdBtn.dataset.aEditProd);
+          if (p) {
+            const t = state.tenants.find((x) => x.id === p.id_tenant);
+            openAdminProductModal(p, t);
+          }
+          return;
+        }
+        const delProdBtn = e.target.closest("[data-a-del-prod]");
+        if (delProdBtn) {
+          const p = state.products.find((x) => x.id === delProdBtn.dataset.aDelProd);
+          if (p) handleAdminDeleteProduct(p);
+        }
+      });
     }
   }
 
@@ -142,7 +207,23 @@ const AdminView = (() => {
       if (el) el.classList.toggle("hidden", key !== tabName);
     });
 
-    renderCurrentTab();
+    if (tabName === "rekap") {
+      const rekapEl = document.getElementById("admin-tab-rekap");
+      if (state.rekapDirty || (rekapEl && !rekapEl.firstElementChild)) {
+        state.rekapDirty = false;
+        state.pendingRekapRefresh = false;
+        renderRekapTab();
+      }
+    } else if (tabName === "transaksi") {
+      state.transaksiDirty = false;
+      renderTransaksiTab();
+    } else if (tabName === "master") {
+      if (state.masterDirty || !ensureMasterCtrl().isInitialized()) {
+        state.masterDirty = false;
+        state.pendingMasterRefresh = false;
+        renderMasterTab();
+      }
+    }
     requestAnimationFrame(() => updateTabIndicator(document.getElementById("admin-tab-bar")));
   }
 
@@ -158,9 +239,18 @@ const AdminView = (() => {
   }
 
   function renderCurrentTab() {
-    if (state.activeTab === "rekap") renderRekapTab();
-    else if (state.activeTab === "transaksi") renderTransaksiTab();
-    else if (state.activeTab === "master") renderMasterTab();
+    if (state.activeTab === "rekap") {
+      state.rekapDirty = false;
+      state.pendingRekapRefresh = false;
+      renderRekapTab();
+    } else if (state.activeTab === "transaksi") {
+      state.transaksiDirty = false;
+      renderTransaksiTab();
+    } else if (state.activeTab === "master") {
+      state.masterDirty = false;
+      state.pendingMasterRefresh = false;
+      renderMasterTab();
+    }
   }
 
   function syncRecapTenantsFromMaster() {
@@ -906,146 +996,71 @@ const AdminView = (() => {
   }
 
   // ==========================================================================
-  // TAB 3: KELOLA TENANT & PRODUK (DAFTAR BERTINGKAT SEDERHANA, OPTIMISTIC UI)
+  // TAB 3: KELOLA TENANT & PRODUK (PEMBARUAN BERKUNCI + EVENT DELEGATION)
   // ==========================================================================
+
+  function ensureMasterCtrl() {
+    if (!state.manageCtrl) {
+      state.manageCtrl = createManageListController({
+        container: document.getElementById("admin-tab-master"),
+        prefix: "a",
+        topAddBtnId: "admin-add-tenant-btn",
+        emptyAddBtnId: "admin-empty-add-tenant-btn",
+        emptyMessage: "Tambahkan tenant pertama untuk mulai mengelola produk.",
+        getSubText: (tCount, pCount) => `${tCount} tenant · ${pCount} produk`
+      });
+    }
+    return state.manageCtrl;
+  }
 
   function renderMasterTab() {
     const container = document.getElementById("admin-tab-master");
     if (!container) return;
+    ensureMasterCtrl().sync(state.tenants, state.products);
+  }
 
-    const headerHtml = `
-      <div class="manage-header-bar">
-        <div class="manage-header-copy">
-          <h2 class="manage-header-title">Tenant dan produk</h2>
-          <p class="manage-header-sub">${state.tenants.length} tenant · ${state.products.length} produk</p>
-        </div>
-        <button type="button" id="admin-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah tenant</button>
-      </div>
-    `;
-
-    if (state.tenants.length === 0) {
-      container.innerHTML = `
-        <div class="panel manage-panel">
-          ${headerHtml}
-          <div class="empty-state-cta">
-            <p style="margin:0;">Tambahkan tenant pertama untuk mulai mengelola produk.</p>
-            <button type="button" id="admin-empty-add-tenant-btn" class="btn btn-primary">+ Tambah tenant</button>
-          </div>
-        </div>
-      `;
-      bindMasterHeaderEvents();
-      const emptyBtn = document.getElementById("admin-empty-add-tenant-btn");
-      if (emptyBtn) emptyBtn.addEventListener("click", () => openAdminTenantModal(null));
-      return;
-    }
-
-    const listHtml = state.tenants
-      .map((tenant) => {
-        const areaText = tenant.area === "ikhwan" ? "Ikhwan" : "Akhwat";
-        const isSavingT = tenant.id.startsWith("tmp_");
-        const tenantProducts = state.products.filter((p) => p.id_tenant === tenant.id);
-
-        const prodRowsHtml = tenantProducts
-          .map((p) => {
-            const isSavingP = p.id.startsWith("tmp_");
-            return `
-              <div class="manage-prod-row">
-                <div class="manage-prod-main">
-                  <span class="manage-prod-name">${escapeHtml(p.nama)}${
-              isSavingP ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
-            }</span>
-                  <span class="manage-prod-price">${formatRupiah(p.harga)}</span>
-                </div>
-                <div class="manage-row-actions">
-                  <button type="button" class="btn-text-action" data-a-edit-prod="${escapeHtml(p.id)}">Edit</button>
-                  <button type="button" class="btn-text-action text-danger" data-a-del-prod="${escapeHtml(p.id)}">Hapus</button>
-                </div>
-              </div>
-            `;
-          })
-          .join("");
-
-        return `
-          <div class="manage-tenant-block">
-            <div class="manage-tenant-row">
-              <div class="manage-tenant-name-wrap">
-                <span class="manage-tenant-name">${escapeHtml(tenant.nama)}${
-          isSavingT ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
-        }</span>
-                <span class="manage-area-tag area-${escapeHtml(tenant.area)}">${areaText}</span>
-                <span class="manage-tenant-meta">${tenantProducts.length} produk</span>
-              </div>
-              <div class="manage-row-actions">
-                <button type="button" class="btn-text-action" data-a-edit-tenant="${escapeHtml(tenant.id)}">Edit</button>
-                <button type="button" class="btn-text-action text-danger" data-a-del-tenant="${escapeHtml(tenant.id)}">Hapus</button>
-              </div>
-            </div>
-            <div class="manage-prod-list">
-              ${prodRowsHtml || '<p class="manage-empty">Belum ada produk. Tambahkan produk pertama.</p>'}
-              <div class="manage-add-prod-row">
-                <button type="button" class="btn-text-action text-aksen" data-a-add-prod="${escapeHtml(
-                  tenant.id
-                )}">+ Tambah produk</button>
-              </div>
-            </div>
-          </div>
-        `;
-      })
-      .join("");
-
-    container.innerHTML = `<div class="panel manage-panel">${headerHtml}<div>${listHtml}</div></div>`;
-    bindMasterHeaderEvents();
-
-    container.querySelectorAll("[data-a-edit-tenant]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const t = state.tenants.find((x) => x.id === btn.dataset.aEditTenant);
-        if (t) openAdminTenantModal(t);
-      });
-    });
-
-    container.querySelectorAll("[data-a-del-tenant]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const t = state.tenants.find((x) => x.id === btn.dataset.aDelTenant);
-        if (t) handleAdminDeleteTenant(t);
-      });
-    });
-
-    container.querySelectorAll("[data-a-add-prod]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const t = state.tenants.find((x) => x.id === btn.dataset.aAddProd);
-        if (t) openAdminProductModal(null, t);
-      });
-    });
-
-    container.querySelectorAll("[data-a-edit-prod]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const p = state.products.find((x) => x.id === btn.dataset.aEditProd);
-        if (p) {
-          const t = state.tenants.find((x) => x.id === p.id_tenant);
-          openAdminProductModal(p, t);
-        }
-      });
-    });
-
-    container.querySelectorAll("[data-a-del-prod]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const p = state.products.find((x) => x.id === btn.dataset.aDelProd);
-        if (p) handleAdminDeleteProduct(p);
-      });
+  function scheduleMasterAndRecapRender() {
+    if (state.masterRefreshRaf) return;
+    state.masterRefreshRaf = requestAnimationFrame(() => {
+      state.masterRefreshRaf = 0;
+      if (state.pendingMasterRefresh && state.activeTab === "master") {
+        state.pendingMasterRefresh = false;
+        renderMasterTab();
+      }
+      if (state.pendingRekapRefresh && state.activeTab === "rekap") {
+        state.pendingRekapRefresh = false;
+        renderRekapTab();
+      }
     });
   }
 
-  function bindMasterHeaderEvents() {
-    const addT = document.getElementById("admin-add-tenant-btn");
-    if (addT) {
-      addT.addEventListener("click", () => openAdminTenantModal(null));
-    }
-  }
-
-  function refreshMasterAndRecap() {
+  function markRecapDirtyOrSchedule() {
     syncRecapTenantsFromMaster();
-    if (state.activeTab === "master") renderMasterTab();
-    if (state.activeTab === "rekap") renderRekapTab();
+    if (state.activeTab === "rekap") {
+      state.rekapDirty = false;
+      state.pendingRekapRefresh = true;
+      scheduleMasterAndRecapRender();
+    } else {
+      state.rekapDirty = true;
+      state.pendingRekapRefresh = false;
+    }
+  }
+
+  function refreshMasterAndRecap({ refreshMaster = true, refreshRecap = true } = {}) {
+    syncRecapTenantsFromMaster();
+    if (refreshMaster) {
+      if (state.activeTab === "master") {
+        state.masterDirty = false;
+        state.pendingMasterRefresh = true;
+        scheduleMasterAndRecapRender();
+      } else {
+        state.masterDirty = true;
+        state.pendingMasterRefresh = false;
+      }
+    }
+    if (refreshRecap) {
+      markRecapDirtyOrSchedule();
+    }
   }
 
   function openAdminTenantModal(tenant) {
@@ -1103,8 +1118,14 @@ const AdminView = (() => {
                 onSuccess: (res) => {
                   if (res && res.tenant) {
                     const t = state.tenants.find((x) => x.id === res.tenant.id);
+                    const changed =
+                      t && (t.nama !== res.tenant.nama || t.area !== res.tenant.area);
                     if (t) Object.assign(t, res.tenant);
-                    refreshMasterAndRecap();
+                    if (changed) {
+                      refreshMasterAndRecap();
+                    } else {
+                      markRecapDirtyOrSchedule();
+                    }
                   }
                 },
                 onRollback: () => {
@@ -1136,7 +1157,10 @@ const AdminView = (() => {
                     state.products.forEach((p) => {
                       if (p.id_tenant === tmpId) p.id_tenant = res.tenant.id;
                     });
-                    refreshMasterAndRecap();
+                    if (!ensureMasterCtrl().confirmTempId("tenant", tmpId, res.tenant)) {
+                      state.masterDirty = true;
+                    }
+                    markRecapDirtyOrSchedule();
                   }
                 },
                 onRollback: () => {
@@ -1156,6 +1180,10 @@ const AdminView = (() => {
     const isEdit = Boolean(prod);
     const idTenant = isEdit ? prod.id_tenant : tenant ? tenant.id : "";
     const tenantName = tenant ? tenant.nama : "";
+    const initialPriceValue =
+      isEdit && prod.harga !== null && prod.harga !== undefined && prod.harga !== ""
+        ? formatRibuan(prod.harga)
+        : "";
 
     openModal({
       title: isEdit ? "Edit produk" : `Tambah produk (${tenantName})`,
@@ -1168,10 +1196,13 @@ const AdminView = (() => {
         </div>
         <div class="form-group">
           <label for="a-prod-harga" class="form-label">Harga (Rp)</label>
-          <input type="number" id="a-prod-harga" class="form-control" min="0" step="500" value="${
-            isEdit ? prod.harga : ""
-          }" placeholder="Contoh: 10000" />
-          <p class="form-hint">Isi angka tanpa titik. Contoh: 10000.</p>
+          <div class="currency-input-wrap is-compact">
+            <span class="currency-prefix" aria-hidden="true">Rp</span>
+            <input type="text" id="a-prod-harga" class="currency-input" inputmode="numeric" maxlength="12" autocomplete="off" value="${escapeHtml(
+              initialPriceValue
+            )}" placeholder="Contoh: 10.000" />
+          </div>
+          <p class="form-hint">Ketik angka bulat saja, pemisah ribuan muncul otomatis.</p>
         </div>
       `,
       footerButtons: [
@@ -1182,16 +1213,19 @@ const AdminView = (() => {
           isPrimary: true,
           onClick: () => {
             const nama = document.getElementById("a-prod-nama").value.trim();
-            const harga = Number(document.getElementById("a-prod-harga").value);
+            const priceInput = document.getElementById("a-prod-harga");
+            const parsedPrice = parseCurrencyDigits(priceInput ? priceInput.value : "");
 
             if (!nama) {
               showToast("Nama produk wajib diisi.", "error");
               return;
             }
-            if (!isFinite(harga) || Math.floor(harga) !== harga || harga < 0) {
+            if (!parsedPrice.hasTyped || parsedPrice.amount < 0) {
               showToast("Harga harus bilangan bulat Rp >= 0.", "error");
+              if (priceInput) priceInput.focus();
               return;
             }
+            const harga = parsedPrice.amount;
             closeModal();
 
             const prevSnapshot = state.products.map((p) => ({ ...p }));
@@ -1204,7 +1238,7 @@ const AdminView = (() => {
                   p.nama = nama;
                   p.harga = harga;
                 }
-                refreshMasterAndRecap();
+                refreshMasterAndRecap({ refreshMaster: true, refreshRecap: false });
               };
               applyEdit();
               showToast("Tersimpan", "success");
@@ -1215,13 +1249,20 @@ const AdminView = (() => {
                 onSuccess: (res) => {
                   if (res && res.product) {
                     const p = state.products.find((x) => x.id === res.product.id);
+                    const changed =
+                      p &&
+                      (p.nama !== res.product.nama ||
+                        Number(p.harga) !== Number(res.product.harga) ||
+                        p.id_tenant !== res.product.id_tenant);
                     if (p) Object.assign(p, res.product);
-                    refreshMasterAndRecap();
+                    if (changed) {
+                      refreshMasterAndRecap({ refreshMaster: true, refreshRecap: false });
+                    }
                   }
                 },
                 onRollback: () => {
                   state.products = prevSnapshot;
-                  refreshMasterAndRecap();
+                  refreshMasterAndRecap({ refreshMaster: true, refreshRecap: false });
                 },
                 onReapply: applyEdit
               });
@@ -1233,7 +1274,7 @@ const AdminView = (() => {
                 if (!state.products.some((x) => x.id === tmpId)) {
                   state.products.push({ ...newProd, id_tenant: resolvedTid });
                 }
-                refreshMasterAndRecap();
+                refreshMasterAndRecap({ refreshMaster: true, refreshRecap: false });
               };
               applyAdd();
               showToast("Tersimpan", "success");
@@ -1246,12 +1287,14 @@ const AdminView = (() => {
                   if (res && res.product) {
                     const idx = state.products.findIndex((x) => x.id === tmpId);
                     if (idx !== -1) state.products[idx] = res.product;
-                    refreshMasterAndRecap();
+                    if (!ensureMasterCtrl().confirmTempId("product", tmpId, res.product)) {
+                      state.masterDirty = true;
+                    }
                   }
                 },
                 onRollback: () => {
                   state.products = prevSnapshot;
-                  refreshMasterAndRecap();
+                  refreshMasterAndRecap({ refreshMaster: true, refreshRecap: false });
                 },
                 onReapply: applyAdd
               });
@@ -1260,6 +1303,11 @@ const AdminView = (() => {
         }
       ]
     });
+
+    const priceInput = document.getElementById("a-prod-harga");
+    if (priceInput) {
+      priceInput.addEventListener("input", () => formatCurrencyTextInput(priceInput));
+    }
   }
 
   function handleAdminDeleteProduct(prod) {

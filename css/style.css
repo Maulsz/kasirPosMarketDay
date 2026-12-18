@@ -435,10 +435,10 @@ textarea:focus-visible {
   cursor: pointer;
   text-decoration: none;
   transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease),
-    transform 100ms var(--ease), box-shadow var(--dur) var(--ease);
+    transform 150ms var(--ease), box-shadow var(--dur) var(--ease);
 }
 
-.btn:active:not(:disabled) { transform: scale(.975); }
+.btn:active:not(:disabled) { transform: scale(.98); }
 .btn:disabled { opacity: 0.48; cursor: not-allowed; }
 .btn.is-loading { pointer-events: none; }
 
@@ -507,7 +507,8 @@ textarea:focus-visible {
   font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
-  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease), transform 150ms var(--ease);
 }
 
 .btn-text-action:hover:not(:disabled) {
@@ -515,7 +516,7 @@ textarea:focus-visible {
   color: var(--text);
 }
 
-.btn-text-action:active:not(:disabled) { transform: scale(.97); }
+.btn-text-action:active:not(:disabled) { transform: scale(.98); }
 .btn-text-action.text-danger { color: var(--danger); }
 .btn-text-action.text-danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
 .btn-text-action.text-aksen { color: var(--aksen); }
@@ -936,7 +937,7 @@ textarea:focus-visible {
   user-select: none;
   -webkit-user-select: none;
   transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease),
-    transform 110ms var(--ease), box-shadow var(--dur) var(--ease);
+    transform 150ms var(--ease), box-shadow var(--dur) var(--ease);
 }
 
 @media (hover: hover) {
@@ -948,7 +949,7 @@ textarea:focus-visible {
   }
 }
 
-.product-btn:active { transform: scale(.97); }
+.product-btn:active { transform: scale(.98); }
 
 .product-btn.in-cart {
   border-color: var(--aksen);
@@ -1004,8 +1005,8 @@ textarea:focus-visible {
   font-weight: 800;
   line-height: 1;
   white-space: nowrap;
-  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease), transform 110ms var(--ease);
+  transition: background-color 190ms var(--ease), border-color 190ms var(--ease),
+    color 190ms var(--ease), padding 190ms var(--ease), gap 190ms var(--ease);
 }
 
 .product-add-cue svg {
@@ -1015,22 +1016,32 @@ textarea:focus-visible {
   flex: 0 0 auto;
 }
 
+.product-add-text {
+  display: inline-block;
+  max-width: 56px;
+  overflow: hidden;
+  opacity: 1;
+  transition: max-width 190ms var(--ease), opacity 140ms var(--ease);
+}
+
 .product-btn:hover .product-add-cue {
   border-color: var(--border-strong);
   color: var(--text);
 }
 
-.product-btn:active .product-add-cue { transform: scale(.9); }
-
 .product-btn.in-cart .product-add-cue {
-  width: 24px;
-  padding: 0;
+  min-width: 24px;
+  padding: 0 5px;
+  gap: 0;
   border-color: var(--aksen);
   background: var(--aksen);
   color: #ffffff;
 }
 
-.product-btn.in-cart .product-add-text { display: none; }
+.product-btn.in-cart .product-add-text {
+  max-width: 0;
+  opacity: 0;
+}
 
 .product-qty-badge {
   position: absolute;
@@ -1050,9 +1061,9 @@ textarea:focus-visible {
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   opacity: 0;
-  transform: scale(0.7);
+  transform: scale(0.75);
   pointer-events: none;
-  transition: opacity 120ms var(--ease), transform 120ms var(--ease);
+  transition: opacity 180ms var(--ease), transform 220ms var(--ease);
 }
 
 .product-btn.in-cart .product-qty-badge {
@@ -1061,12 +1072,12 @@ textarea:focus-visible {
 }
 
 .product-qty-badge.pop {
-  animation: badgePop 170ms var(--ease);
+  animation: badgePop 220ms var(--ease);
 }
 
 @keyframes badgePop {
-  0% { transform: scale(1); }
-  48% { transform: scale(1.24); }
+  0% { transform: scale(0.78); }
+  52% { transform: scale(1.18); }
   100% { transform: scale(1); }
 }
 
@@ -1187,7 +1198,8 @@ textarea:focus-visible {
   font-weight: 800;
   line-height: 1;
   cursor: pointer;
-  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    transform 140ms var(--ease);
 }
 
 .qty-btn:hover { background: var(--panel-3); border-color: var(--border-strong); }
@@ -1632,6 +1644,23 @@ textarea:focus-visible {
 
 .currency-clear:hover { background: var(--bg-soft); color: var(--text); }
 
+.currency-input-wrap.is-compact {
+  min-height: 44px;
+  padding: 0 11px;
+  background: var(--panel);
+}
+
+.currency-input-wrap.is-compact .currency-prefix {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.currency-input-wrap.is-compact .currency-input {
+  padding: 9px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
 .quick-cash-grid {
   display: flex;
   flex-wrap: wrap;
@@ -2073,10 +2102,27 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.manage-prod-name-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .manage-prod-name {
   font-size: 13.5px;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.saving-tag {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .manage-prod-price {
@@ -2099,9 +2145,15 @@ textarea:focus-visible {
   padding: 6px 10px;
 }
 
-.manage-add-prod-row .btn-text-action:hover:not(:disabled) {
-  border-color: var(--aksen);
-  background: color-mix(in srgb, var(--aksen) 4%, transparent);
+@media (hover: hover) {
+  .manage-add-prod-row .btn-text-action:hover:not(:disabled) {
+    border-color: var(--aksen);
+    background: color-mix(in srgb, var(--aksen) 4%, transparent);
+  }
+}
+
+.manage-add-prod-row .btn-text-action:active:not(:disabled) {
+  transform: scale(.99);
 }
 
 .manage-empty {
@@ -2610,7 +2662,7 @@ textarea:focus-visible {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--dur) var(--ease), visibility var(--dur) var(--ease);
+  transition: opacity 220ms var(--ease), visibility 220ms var(--ease);
 }
 
 .modal-backdrop.open {
@@ -2630,8 +2682,8 @@ textarea:focus-visible {
   background: var(--panel);
   box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.4);
   opacity: 0;
-  transform: translateY(10px) scale(0.99);
-  transition: transform var(--dur) var(--ease), opacity var(--dur) var(--ease);
+  transform: translateY(14px) scale(0.97);
+  transition: transform 240ms cubic-bezier(.22, 1, .36, 1), opacity 220ms var(--ease);
 }
 
 .modal-backdrop.open .modal-card {
@@ -2648,6 +2700,7 @@ textarea:focus-visible {
     border-radius: 16px 16px 0 0;
     transform: translateY(100%);
     opacity: 1;
+    transition: transform 250ms cubic-bezier(.22, 1, .36, 1);
   }
 
   .modal-card::before {

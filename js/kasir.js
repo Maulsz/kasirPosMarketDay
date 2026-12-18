@@ -40,6 +40,12 @@ const KasirView = (() => {
     searchQuery: "",
     searchTimer: null,
     activeTab: "transaksi",
+    menuDirty: false,
+    manageDirty: true,
+    masterRefreshRaf: 0,
+    pendingMenuRefresh: false,
+    pendingManageRefresh: false,
+    manageCtrl: null,
     initializedEvents: false
   };
 
@@ -83,6 +89,14 @@ const KasirView = (() => {
     state.historyTransactions = [];
     state.historySearch = "";
     state.historyFilter = "semua";
+    state.menuDirty = false;
+    state.manageDirty = true;
+    if (state.masterRefreshRaf) {
+      cancelAnimationFrame(state.masterRefreshRaf);
+      state.masterRefreshRaf = 0;
+    }
+    state.pendingMenuRefresh = false;
+    state.pendingManageRefresh = false;
 
     rebuildMasterMaps();
 
@@ -126,6 +140,15 @@ const KasirView = (() => {
     state.historyFilter = "semua";
     state.queue = [];
     state.isSendingQueue = false;
+    state.menuDirty = false;
+    state.manageDirty = true;
+    if (state.masterRefreshRaf) {
+      cancelAnimationFrame(state.masterRefreshRaf);
+      state.masterRefreshRaf = 0;
+    }
+    state.pendingMenuRefresh = false;
+    state.pendingManageRefresh = false;
+    if (state.manageCtrl) state.manageCtrl.reset();
     clearTimeout(state.searchTimer);
   }
 
@@ -370,6 +393,49 @@ const KasirView = (() => {
         if (cartCol) cartCol.scrollIntoView({ behavior: "smooth", block: "start" });
       });
     }
+
+    // Event delegation tunggal untuk seluruh tab Kelola tenant & produk
+    const manageContainer = document.getElementById("kasir-manage-container");
+    if (manageContainer) {
+      manageContainer.addEventListener("click", (e) => {
+        if (e.target.closest("[data-k-add-tenant]")) {
+          openTenantFormModal(null);
+          return;
+        }
+        const editTenantBtn = e.target.closest("[data-k-edit-tenant]");
+        if (editTenantBtn) {
+          const tenant = state.tenantMap.get(editTenantBtn.dataset.kEditTenant);
+          if (tenant) openTenantFormModal(tenant);
+          return;
+        }
+        const delTenantBtn = e.target.closest("[data-k-del-tenant]");
+        if (delTenantBtn) {
+          const tenant = state.tenantMap.get(delTenantBtn.dataset.kDelTenant);
+          if (tenant) handleDeleteTenantClick(tenant);
+          return;
+        }
+        const addProdBtn = e.target.closest("[data-k-add-prod]");
+        if (addProdBtn) {
+          const tenant = state.tenantMap.get(addProdBtn.dataset.kAddProd);
+          if (tenant) openProductFormModal(null, tenant);
+          return;
+        }
+        const editProdBtn = e.target.closest("[data-k-edit-prod]");
+        if (editProdBtn) {
+          const prod = state.productMap.get(editProdBtn.dataset.kEditProd);
+          if (prod) {
+            const tenant = state.tenantMap.get(prod.id_tenant);
+            openProductFormModal(prod, tenant);
+          }
+          return;
+        }
+        const delProdBtn = e.target.closest("[data-k-del-prod]");
+        if (delProdBtn) {
+          const prod = state.productMap.get(delProdBtn.dataset.kDelProd);
+          if (prod) handleDeleteProductClick(prod);
+        }
+      });
+    }
   }
 
   function switchTab(tabName) {
@@ -389,14 +455,25 @@ const KasirView = (() => {
       mobileBar.classList.toggle("hidden", tabName !== "transaksi");
     }
 
-    if (tabName === "riwayat") {
+    if (tabName === "transaksi") {
+      if (state.menuDirty) {
+        state.menuDirty = false;
+        state.pendingMenuRefresh = false;
+        renderProductMenu();
+        renderCartFull();
+      }
+    } else if (tabName === "riwayat") {
       if (!state.historyLoaded && !state.historyLoading) {
         loadHistoryFromServer();
       } else {
         renderHistoryTab();
       }
     } else if (tabName === "kelola") {
-      renderManageTab();
+      if (state.manageDirty || !ensureManageCtrl().isInitialized()) {
+        state.manageDirty = false;
+        state.pendingManageRefresh = false;
+        renderManageTab();
+      }
     }
 
     requestAnimationFrame(() => updateTabIndicator(document.getElementById("kasir-tab-bar")));
@@ -795,35 +872,6 @@ const KasirView = (() => {
   // ==========================================================================
   // INPUT UANG DITERIMA & TOMBOL CEPAT DINAMIS
   // ==========================================================================
-
-  // Format input angka Rupiah dengan pemisah ribuan sambil menjaga posisi kursor.
-  function formatCurrencyTextInput(input, clearBtn) {
-    const raw = input.value;
-    const caret = input.selectionStart || 0;
-
-    let digitsBeforeCaret = 0;
-    for (let i = 0; i < caret; i++) {
-      if (/\d/.test(raw.charAt(i))) digitsBeforeCaret++;
-    }
-
-    const cleanDigits = raw.replace(/\D/g, "").slice(0, 9);
-    const amount = cleanDigits ? parseInt(cleanDigits, 10) : 0;
-    const formatted = cleanDigits ? formatRibuan(amount) : "";
-
-    if (input.value !== formatted) {
-      input.value = formatted;
-      let newCaret = 0;
-      let seenDigits = 0;
-      while (newCaret < formatted.length && seenDigits < digitsBeforeCaret) {
-        if (/\d/.test(formatted.charAt(newCaret))) seenDigits++;
-        newCaret++;
-      }
-      input.setSelectionRange(newCaret, newCaret);
-    }
-
-    if (clearBtn) clearBtn.classList.toggle("hidden", !cleanDigits);
-    return { amount, hasTyped: cleanDigits.length > 0 };
-  }
 
   function handlePaymentTextInput(e) {
     const { amount } = formatCurrencyTextInput(
@@ -1450,9 +1498,7 @@ const KasirView = (() => {
         Object.keys(state.cart).forEach((pid) => {
           if (!state.productMap.has(pid)) delete state.cart[pid];
         });
-        renderProductMenu();
-        renderCartFull();
-        if (state.activeTab === "kelola") renderManageTab();
+        refreshMasterViews();
       }
     } catch (ignore) {}
   }
@@ -2481,158 +2527,80 @@ const KasirView = (() => {
   }
 
   // ==========================================================================
-  // KELOLA TENANT & PRODUK (DAFTAR BERTINGKAT SEDERHANA, OPTIMISTIC UI)
+  // KELOLA TENANT & PRODUK (PEMBARUAN BERKUNCI + EVENT DELEGATION, OPTIMISTIC UI)
   // ==========================================================================
+
+  function ensureManageCtrl() {
+    if (!state.manageCtrl) {
+      const container = document.getElementById("kasir-manage-container");
+      const areaLabel = state.role === "ikhwan" ? "Ikhwan" : "Akhwat";
+      state.manageCtrl = createManageListController({
+        container,
+        prefix: "k",
+        topAddBtnId: "kasir-add-tenant-btn",
+        emptyAddBtnId: "kasir-empty-add-tenant-btn",
+        emptyMessage: "Tambahkan tenant pertama untuk mulai berjualan di area ini.",
+        getSubText: (tCount, pCount) =>
+          tCount === 0
+            ? `Area ${areaLabel} · belum ada tenant`
+            : `Area ${areaLabel} · ${tCount} tenant · ${pCount} produk`
+      });
+    }
+    return state.manageCtrl;
+  }
 
   function renderManageTab() {
     const container = document.getElementById("kasir-manage-container");
     if (!container) return;
 
-    const ownTenants = state.tenants.filter(
-      (t) => t.area === state.role
-    );
+    const ownTenants = state.tenants.filter((t) => t.area === state.role);
     const ownTenantIds = new Set(ownTenants.map((t) => t.id));
-    const ownProductCount = state.products.filter((p) => ownTenantIds.has(p.id_tenant)).length;
-    const areaLabel = state.role === "ikhwan" ? "Ikhwan" : "Akhwat";
+    const ownProducts = state.products.filter((p) => ownTenantIds.has(p.id_tenant));
 
-    if (ownTenants.length === 0) {
-      container.innerHTML = `
-        <div class="panel manage-panel">
-          <div class="manage-header-bar">
-            <div class="manage-header-copy">
-              <h2 class="manage-header-title">Tenant dan produk</h2>
-              <p class="manage-header-sub">Area ${areaLabel} · belum ada tenant</p>
-            </div>
-            <button type="button" id="kasir-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah tenant</button>
-          </div>
-          <div class="empty-state-cta">
-            <p style="margin:0;">Tambahkan tenant pertama untuk mulai berjualan di area ini.</p>
-            <button type="button" id="kasir-empty-add-tenant-btn" class="btn btn-primary">+ Tambah tenant</button>
-          </div>
-        </div>
-      `;
-      const addEmpty = document.getElementById("kasir-empty-add-tenant-btn");
-      const addTop = document.getElementById("kasir-add-tenant-btn");
-      if (addEmpty) addEmpty.addEventListener("click", () => openTenantFormModal(null));
-      if (addTop) addTop.addEventListener("click", () => openTenantFormModal(null));
-      return;
-    }
+    ensureManageCtrl().sync(ownTenants, ownProducts);
+  }
 
-    const listHtml = ownTenants
-      .map((tenant) => {
-        const isSavingTenant = tenant.id.startsWith("tmp_");
-        const tenantProducts = state.products.filter(
-          (p) => p.id_tenant === tenant.id
-        );
-
-        const prodRowsHtml = tenantProducts
-          .map((p) => {
-            const isSavingProd = p.id.startsWith("tmp_");
-            return `
-              <div class="manage-prod-row">
-                <div class="manage-prod-main">
-                  <span class="manage-prod-name">${escapeHtml(p.nama)}${
-              isSavingProd ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
-            }</span>
-                  <span class="manage-prod-price">${formatRupiah(p.harga)}</span>
-                </div>
-                <div class="manage-row-actions">
-                  <button type="button" class="btn-text-action" data-k-edit-prod="${escapeHtml(p.id)}">Edit</button>
-                  <button type="button" class="btn-text-action text-danger" data-k-del-prod="${escapeHtml(p.id)}">Hapus</button>
-                </div>
-              </div>
-            `;
-          })
-          .join("");
-
-        return `
-          <div class="manage-tenant-block">
-            <div class="manage-tenant-row">
-              <div class="manage-tenant-name-wrap">
-                <span class="manage-tenant-name">${escapeHtml(tenant.nama)}${
-          isSavingTenant ? ' <span class="text-muted" style="font-size:13px;">(Menyimpan...)</span>' : ""
-        }</span>
-                <span class="manage-area-tag area-${escapeHtml(tenant.area)}">${tenant.area === "ikhwan" ? "Ikhwan" : "Akhwat"}</span>
-                <span class="manage-tenant-meta">${tenantProducts.length} produk</span>
-              </div>
-              <div class="manage-row-actions">
-                <button type="button" class="btn-text-action" data-k-edit-tenant="${escapeHtml(tenant.id)}">Edit</button>
-                <button type="button" class="btn-text-action text-danger" data-k-del-tenant="${escapeHtml(tenant.id)}">Hapus</button>
-              </div>
-            </div>
-            <div class="manage-prod-list">
-              ${prodRowsHtml || '<p class="manage-empty">Belum ada produk. Tambahkan produk pertama.</p>'}
-              <div class="manage-add-prod-row">
-                <button type="button" class="btn-text-action text-aksen" data-k-add-prod="${escapeHtml(
-                  tenant.id
-                )}">+ Tambah produk</button>
-              </div>
-            </div>
-          </div>
-        `;
-      })
-      .join("");
-
-    container.innerHTML = `
-      <div class="panel manage-panel">
-        <div class="manage-header-bar">
-          <div class="manage-header-copy">
-            <h2 class="manage-header-title">Tenant dan produk</h2>
-            <p class="manage-header-sub">Area ${areaLabel} · ${ownTenants.length} tenant · ${ownProductCount} produk</p>
-          </div>
-          <button type="button" id="kasir-add-tenant-btn" class="btn btn-primary btn-sm">+ Tambah tenant</button>
-        </div>
-        <div>${listHtml}</div>
-      </div>
-    `;
-
-    const addTop = document.getElementById("kasir-add-tenant-btn");
-    if (addTop) addTop.addEventListener("click", () => openTenantFormModal(null));
-
-    container.querySelectorAll("[data-k-edit-tenant]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tenant = state.tenantMap.get(btn.dataset.kEditTenant);
-        if (tenant) openTenantFormModal(tenant);
-      });
-    });
-
-    container.querySelectorAll("[data-k-del-tenant]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tenant = state.tenantMap.get(btn.dataset.kDelTenant);
-        if (tenant) handleDeleteTenantClick(tenant);
-      });
-    });
-
-    container.querySelectorAll("[data-k-add-prod]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tenant = state.tenantMap.get(btn.dataset.kAddProd);
-        if (tenant) openProductFormModal(null, tenant);
-      });
-    });
-
-    container.querySelectorAll("[data-k-edit-prod]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const prod = state.productMap.get(btn.dataset.kEditProd);
-        if (prod) {
-          const tenant = state.tenantMap.get(prod.id_tenant);
-          openProductFormModal(prod, tenant);
-        }
-      });
-    });
-
-    container.querySelectorAll("[data-k-del-prod]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const prod = state.productMap.get(btn.dataset.kDelProd);
-        if (prod) handleDeleteProductClick(prod);
-      });
+  function scheduleMasterRender() {
+    if (state.masterRefreshRaf) return;
+    state.masterRefreshRaf = requestAnimationFrame(() => {
+      state.masterRefreshRaf = 0;
+      if (state.pendingMenuRefresh && state.activeTab === "transaksi") {
+        state.pendingMenuRefresh = false;
+        renderProductMenu();
+        renderCartFull();
+      }
+      if (state.pendingManageRefresh && state.activeTab === "kelola") {
+        state.pendingManageRefresh = false;
+        renderManageTab();
+      }
     });
   }
 
-  function refreshMasterViews() {
+  function markMenuDirtyOrSchedule() {
+    if (state.activeTab === "transaksi") {
+      state.menuDirty = false;
+      state.pendingMenuRefresh = true;
+      scheduleMasterRender();
+    } else {
+      state.menuDirty = true;
+      state.pendingMenuRefresh = false;
+    }
+  }
+
+  function refreshMasterViews({ refreshMenu = true, refreshManage = true } = {}) {
     rebuildMasterMaps();
-    renderProductMenu();
-    if (state.activeTab === "kelola") {
-      renderManageTab();
+    if (refreshMenu) {
+      markMenuDirtyOrSchedule();
+    }
+    if (refreshManage) {
+      if (state.activeTab === "kelola") {
+        state.manageDirty = false;
+        state.pendingManageRefresh = true;
+        scheduleMasterRender();
+      } else {
+        state.manageDirty = true;
+        state.pendingManageRefresh = false;
+      }
     }
   }
 
@@ -2681,8 +2649,15 @@ const KasirView = (() => {
                 onSuccess: (res) => {
                   if (res && res.tenant) {
                     const t = state.tenantMap.get(res.tenant.id);
+                    const changed =
+                      t && (t.nama !== res.tenant.nama || t.area !== res.tenant.area);
                     if (t) Object.assign(t, res.tenant);
-                    refreshMasterViews();
+                    rebuildMasterMaps();
+                    if (changed) {
+                      refreshMasterViews();
+                    } else {
+                      markMenuDirtyOrSchedule();
+                    }
                   }
                 },
                 onRollback: () => {
@@ -2698,7 +2673,7 @@ const KasirView = (() => {
                 if (!state.tenants.some((t) => t.id === tmpId)) {
                   state.tenants.push({ ...newTenant });
                 }
-                refreshMasterViews();
+                refreshMasterViews({ refreshMenu: false, refreshManage: true });
               };
               applyAdd();
               showToast("Tersimpan", "success");
@@ -2714,7 +2689,11 @@ const KasirView = (() => {
                     state.products.forEach((p) => {
                       if (p.id_tenant === tmpId) p.id_tenant = res.tenant.id;
                     });
-                    refreshMasterViews();
+                    rebuildMasterMaps();
+                    if (!ensureManageCtrl().confirmTempId("tenant", tmpId, res.tenant)) {
+                      state.manageDirty = true;
+                    }
+                    markMenuDirtyOrSchedule();
                   }
                 },
                 onRollback: () => {
@@ -2734,6 +2713,10 @@ const KasirView = (() => {
     const isEdit = Boolean(prod);
     const idTenant = isEdit ? prod.id_tenant : tenant ? tenant.id : "";
     const tenantName = tenant ? tenant.nama : "";
+    const initialPriceValue =
+      isEdit && prod.harga !== null && prod.harga !== undefined && prod.harga !== ""
+        ? formatRibuan(prod.harga)
+        : "";
 
     openModal({
       title: isEdit ? "Edit produk" : `Tambah produk (${tenantName})`,
@@ -2746,10 +2729,13 @@ const KasirView = (() => {
         </div>
         <div class="form-group">
           <label for="k-prod-harga" class="form-label">Harga (Rp)</label>
-          <input type="number" id="k-prod-harga" class="form-control" min="0" step="500" value="${
-            isEdit ? prod.harga : ""
-          }" placeholder="Contoh: 5000" />
-          <p class="form-hint">Isi angka tanpa titik. Contoh: 5000.</p>
+          <div class="currency-input-wrap is-compact">
+            <span class="currency-prefix" aria-hidden="true">Rp</span>
+            <input type="text" id="k-prod-harga" class="currency-input" inputmode="numeric" maxlength="12" autocomplete="off" value="${escapeHtml(
+              initialPriceValue
+            )}" placeholder="Contoh: 5.000" />
+          </div>
+          <p class="form-hint">Ketik angka bulat saja, pemisah ribuan muncul otomatis.</p>
         </div>
       `,
       footerButtons: [
@@ -2760,16 +2746,19 @@ const KasirView = (() => {
           isPrimary: true,
           onClick: () => {
             const nama = document.getElementById("k-prod-nama").value.trim();
-            const harga = Number(document.getElementById("k-prod-harga").value);
+            const priceInput = document.getElementById("k-prod-harga");
+            const parsedPrice = parseCurrencyDigits(priceInput ? priceInput.value : "");
 
             if (!nama) {
               showToast("Nama produk wajib diisi.", "error");
               return;
             }
-            if (!isFinite(harga) || Math.floor(harga) !== harga || harga < 0) {
+            if (!parsedPrice.hasTyped || parsedPrice.amount < 0) {
               showToast("Harga harus bilangan bulat Rp >= 0.", "error");
+              if (priceInput) priceInput.focus();
               return;
             }
+            const harga = parsedPrice.amount;
             closeModal();
 
             const prevSnapshot = state.products.map((p) => ({ ...p }));
@@ -2794,8 +2783,18 @@ const KasirView = (() => {
                 onSuccess: (res) => {
                   if (res && res.product) {
                     const p = state.productMap.get(res.product.id);
+                    const changed =
+                      p &&
+                      (p.nama !== res.product.nama ||
+                        Number(p.harga) !== Number(res.product.harga) ||
+                        p.id_tenant !== res.product.id_tenant);
                     if (p) Object.assign(p, res.product);
-                    refreshMasterViews();
+                    rebuildMasterMaps();
+                    if (changed) {
+                      refreshMasterViews();
+                    } else {
+                      markMenuDirtyOrSchedule();
+                    }
                   }
                 },
                 onRollback: () => {
@@ -2812,7 +2811,7 @@ const KasirView = (() => {
                 if (!state.products.some((p) => p.id === tmpId)) {
                   state.products.push({ ...newProd, id_tenant: resolvedTid });
                 }
-                refreshMasterViews();
+                refreshMasterViews({ refreshMenu: false, refreshManage: true });
               };
               applyAdd();
               showToast("Tersimpan", "success");
@@ -2825,7 +2824,11 @@ const KasirView = (() => {
                   if (res && res.product) {
                     const idx = state.products.findIndex((p) => p.id === tmpId);
                     if (idx !== -1) state.products[idx] = res.product;
-                    refreshMasterViews();
+                    rebuildMasterMaps();
+                    if (!ensureManageCtrl().confirmTempId("product", tmpId, res.product)) {
+                      state.manageDirty = true;
+                    }
+                    markMenuDirtyOrSchedule();
                   }
                 },
                 onRollback: () => {
@@ -2839,6 +2842,11 @@ const KasirView = (() => {
         }
       ]
     });
+
+    const priceInput = document.getElementById("k-prod-harga");
+    if (priceInput) {
+      priceInput.addEventListener("input", () => formatCurrencyTextInput(priceInput));
+    }
   }
 
   function handleDeleteProductClick(prod) {
@@ -2851,7 +2859,6 @@ const KasirView = (() => {
           state.products = state.products.filter((p) => p.id !== targetId);
           delete state.cart[targetId];
           refreshMasterViews();
-          renderCartFull();
         };
         const restoreSnapshot = () => {
           state.products = snapshotProducts;
@@ -2901,7 +2908,6 @@ const KasirView = (() => {
             state.tenants = state.tenants.filter((t) => t.id !== targetId);
           }
           refreshMasterViews();
-          renderCartFull();
         };
 
         const restoreSnapshot = () => {

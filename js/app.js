@@ -24,6 +24,50 @@ function formatRibuan(angka) {
   return rupiahFormatter.format(Math.max(0, Math.round(Number(angka) || 0)));
 }
 
+function parseCurrencyDigits(raw) {
+  const cleanDigits = String(raw == null ? "" : raw)
+    .replace(/\D/g, "")
+    .slice(0, 9);
+  return {
+    cleanDigits,
+    amount: cleanDigits ? parseInt(cleanDigits, 10) : 0,
+    hasTyped: cleanDigits.length > 0
+  };
+}
+
+// Format input angka Rupiah dengan pemisah ribuan sambil menjaga posisi kursor.
+function formatCurrencyTextInput(input, clearBtn) {
+  if (!input) return { amount: 0, hasTyped: false, cleanDigits: "" };
+  const raw = input.value;
+  const caret = typeof input.selectionStart === "number" ? input.selectionStart : raw.length;
+
+  let digitsBeforeCaret = 0;
+  for (let i = 0; i < caret; i++) {
+    if (/\d/.test(raw.charAt(i))) digitsBeforeCaret++;
+  }
+
+  const parsed = parseCurrencyDigits(raw);
+  const formatted = parsed.hasTyped ? formatRibuan(parsed.amount) : "";
+
+  if (input.value !== formatted) {
+    input.value = formatted;
+    if (typeof input.setSelectionRange === "function") {
+      let newCaret = 0;
+      let seenDigits = 0;
+      while (newCaret < formatted.length && seenDigits < digitsBeforeCaret) {
+        if (/\d/.test(formatted.charAt(newCaret))) seenDigits++;
+        newCaret++;
+      }
+      try {
+        input.setSelectionRange(newCaret, newCaret);
+      } catch (ignore) {}
+    }
+  }
+
+  if (clearBtn) clearBtn.classList.toggle("hidden", !parsed.hasTyped);
+  return parsed;
+}
+
 function escapeHtml(str) {
   return String(str === null || str === undefined ? "" : str)
     .replace(/&/g, "&amp;")
@@ -347,19 +391,36 @@ function openModal({ title, bodyHtml, footerButtons = [] }) {
 
   lockPageScroll();
   backdrop.setAttribute("aria-hidden", "false");
+  // Pastikan keadaan awal (opacity: 0 / tergeser) tercatat sebelum .open agar transisi selalu halus.
+  void backdrop.offsetWidth;
 
   requestAnimationFrame(() => {
     backdrop.classList.add("open");
     const firstInput = bodyEl.querySelector(
       "input:not([disabled]), select:not([disabled]), textarea:not([disabled])"
     );
+    const focusOpts = { preventScroll: true };
     if (firstInput) {
-      firstInput.focus();
+      try {
+        firstInput.focus(focusOpts);
+      } catch (ignore) {
+        firstInput.focus();
+      }
     } else if (primaryBtn) {
-      primaryBtn.focus();
+      try {
+        primaryBtn.focus(focusOpts);
+      } catch (ignore) {
+        primaryBtn.focus();
+      }
     } else {
       const closeBtn = document.getElementById("modal-close-btn");
-      if (closeBtn) closeBtn.focus();
+      if (closeBtn) {
+        try {
+          closeBtn.focus(focusOpts);
+        } catch (ignore) {
+          closeBtn.focus();
+        }
+      }
     }
   });
 }
@@ -398,7 +459,7 @@ function closeModal(force = false) {
     finished = true;
     backdrop.removeEventListener("transitionend", onEnd);
     restoreFocus();
-  }, 220);
+  }, 280);
 }
 
 // ============================================================================
@@ -544,6 +605,409 @@ const MasterSync = (() => {
 
   return { enqueue, scheduleUndoDelete, resolveId, hasPending, reset };
 })();
+
+// ============================================================================
+// PEMBARUAN BERKUNCI DAFTAR TENANT & PRODUK (TANPA TULIS ULANG INNERHTML)
+// ============================================================================
+
+function createManageListController({
+  container,
+  prefix,
+  topAddBtnId,
+  emptyAddBtnId,
+  emptyMessage,
+  getSubText
+}) {
+  const editTenantKey = `${prefix}EditTenant`;
+  const delTenantKey = `${prefix}DelTenant`;
+  const addProdKey = `${prefix}AddProd`;
+  const editProdKey = `${prefix}EditProd`;
+  const delProdKey = `${prefix}DelProd`;
+  const addTenantKey = `${prefix}AddTenant`;
+
+  let shellInitialized = false;
+  let subEl = null;
+  let emptyEl = null;
+  let listEl = null;
+  const tenantRefs = new Map();
+  const productRefs = new Map();
+
+  function getDoc() {
+    return (container && container.ownerDocument) || document;
+  }
+
+  function makeEl(tag, className, text) {
+    const el = getDoc().createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function ensureShell() {
+    if (shellInitialized || !container) return;
+    shellInitialized = true;
+
+    const panel = makeEl("div", "panel manage-panel");
+    const headerBar = makeEl("div", "manage-header-bar");
+    const copy = makeEl("div", "manage-header-copy");
+    const title = makeEl("h2", "manage-header-title", "Tenant dan produk");
+    subEl = makeEl("p", "manage-header-sub", "");
+    copy.appendChild(title);
+    copy.appendChild(subEl);
+
+    const topAddBtn = makeEl("button", "btn btn-primary btn-sm", "+ Tambah tenant");
+    topAddBtn.type = "button";
+    topAddBtn.id = topAddBtnId;
+    topAddBtn.dataset[addTenantKey] = "1";
+
+    headerBar.appendChild(copy);
+    headerBar.appendChild(topAddBtn);
+
+    emptyEl = makeEl("div", "empty-state-cta hidden");
+    const emptyP = makeEl("p", "", emptyMessage);
+    emptyP.style.margin = "0";
+    const emptyAddBtn = makeEl("button", "btn btn-primary", "+ Tambah tenant");
+    emptyAddBtn.type = "button";
+    emptyAddBtn.id = emptyAddBtnId;
+    emptyAddBtn.dataset[addTenantKey] = "1";
+    emptyEl.appendChild(emptyP);
+    emptyEl.appendChild(emptyAddBtn);
+
+    listEl = makeEl("div", "manage-tenant-list");
+
+    panel.appendChild(headerBar);
+    panel.appendChild(emptyEl);
+    panel.appendChild(listEl);
+
+    container.textContent = "";
+    container.appendChild(panel);
+  }
+
+  function createTenantBlock(tenant) {
+    const blockEl = makeEl("div", "manage-tenant-block");
+    blockEl.dataset.tenantId = tenant.id;
+
+    const rowEl = makeEl("div", "manage-tenant-row");
+    const nameWrap = makeEl("div", "manage-tenant-name-wrap");
+    const nameEl = makeEl("span", "manage-tenant-name", tenant.nama);
+    const savingEl = makeEl("span", "saving-tag", "(Menyimpan...)");
+    savingEl.classList.toggle("hidden", !tenant.id.startsWith("tmp_"));
+
+    const areaEl = makeEl(
+      "span",
+      `manage-area-tag area-${tenant.area}`,
+      tenant.area === "ikhwan" ? "Ikhwan" : "Akhwat"
+    );
+    const metaEl = makeEl("span", "manage-tenant-meta", "0 produk");
+
+    nameWrap.appendChild(nameEl);
+    nameWrap.appendChild(savingEl);
+    nameWrap.appendChild(areaEl);
+    nameWrap.appendChild(metaEl);
+
+    const actions = makeEl("div", "manage-row-actions");
+    const editBtn = makeEl("button", "btn-text-action", "Edit");
+    editBtn.type = "button";
+    editBtn.dataset[editTenantKey] = tenant.id;
+    const delBtn = makeEl("button", "btn-text-action text-danger", "Hapus");
+    delBtn.type = "button";
+    delBtn.dataset[delTenantKey] = tenant.id;
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+
+    rowEl.appendChild(nameWrap);
+    rowEl.appendChild(actions);
+
+    const prodListEl = makeEl("div", "manage-prod-list");
+    const prodEmptyEl = makeEl(
+      "p",
+      "manage-empty",
+      "Belum ada produk. Tambahkan produk pertama."
+    );
+    const addProdRow = makeEl("div", "manage-add-prod-row");
+    const addProdBtn = makeEl(
+      "button",
+      "btn-text-action text-aksen",
+      "+ Tambah produk"
+    );
+    addProdBtn.type = "button";
+    addProdBtn.dataset[addProdKey] = tenant.id;
+    addProdRow.appendChild(addProdBtn);
+
+    prodListEl.appendChild(prodEmptyEl);
+    prodListEl.appendChild(addProdRow);
+
+    blockEl.appendChild(rowEl);
+    blockEl.appendChild(prodListEl);
+
+    return {
+      blockEl,
+      nameEl,
+      savingEl,
+      areaEl,
+      metaEl,
+      editBtn,
+      delBtn,
+      prodListEl,
+      emptyEl: prodEmptyEl,
+      addProdRowEl: addProdRow,
+      addProdBtn
+    };
+  }
+
+  function updateTenantBlock(ref, tenant, prodCount) {
+    if (ref.blockEl.dataset.tenantId !== tenant.id) {
+      ref.blockEl.dataset.tenantId = tenant.id;
+    }
+    if (ref.nameEl.textContent !== tenant.nama) {
+      ref.nameEl.textContent = tenant.nama;
+    }
+    ref.savingEl.classList.toggle("hidden", !tenant.id.startsWith("tmp_"));
+
+    const expectedAreaClass = `manage-area-tag area-${tenant.area}`;
+    const expectedAreaLabel = tenant.area === "ikhwan" ? "Ikhwan" : "Akhwat";
+    if (ref.areaEl.className !== expectedAreaClass) {
+      ref.areaEl.className = expectedAreaClass;
+    }
+    if (ref.areaEl.textContent !== expectedAreaLabel) {
+      ref.areaEl.textContent = expectedAreaLabel;
+    }
+
+    const expectedMeta = `${prodCount} produk`;
+    if (ref.metaEl.textContent !== expectedMeta) {
+      ref.metaEl.textContent = expectedMeta;
+    }
+
+    if (ref.editBtn.dataset[editTenantKey] !== tenant.id) {
+      ref.editBtn.dataset[editTenantKey] = tenant.id;
+    }
+    if (ref.delBtn.dataset[delTenantKey] !== tenant.id) {
+      ref.delBtn.dataset[delTenantKey] = tenant.id;
+    }
+    if (ref.addProdBtn.dataset[addProdKey] !== tenant.id) {
+      ref.addProdBtn.dataset[addProdKey] = tenant.id;
+    }
+  }
+
+  function createProductRow(prod) {
+    const rowEl = makeEl("div", "manage-prod-row");
+    rowEl.dataset.prodId = prod.id;
+
+    const mainEl = makeEl("div", "manage-prod-main");
+    const nameWrap = makeEl("div", "manage-prod-name-wrap");
+    const nameEl = makeEl("span", "manage-prod-name", prod.nama);
+    const savingEl = makeEl("span", "saving-tag", "(Menyimpan...)");
+    savingEl.classList.toggle("hidden", !prod.id.startsWith("tmp_"));
+    nameWrap.appendChild(nameEl);
+    nameWrap.appendChild(savingEl);
+
+    const priceEl = makeEl("span", "manage-prod-price", formatRupiah(prod.harga));
+    mainEl.appendChild(nameWrap);
+    mainEl.appendChild(priceEl);
+
+    const actions = makeEl("div", "manage-row-actions");
+    const editBtn = makeEl("button", "btn-text-action", "Edit");
+    editBtn.type = "button";
+    editBtn.dataset[editProdKey] = prod.id;
+    const delBtn = makeEl("button", "btn-text-action text-danger", "Hapus");
+    delBtn.type = "button";
+    delBtn.dataset[delProdKey] = prod.id;
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+
+    rowEl.appendChild(mainEl);
+    rowEl.appendChild(actions);
+
+    return {
+      rowEl,
+      nameEl,
+      savingEl,
+      priceEl,
+      editBtn,
+      delBtn,
+      tenantId: prod.id_tenant
+    };
+  }
+
+  function updateProductRow(ref, prod) {
+    ref.tenantId = prod.id_tenant;
+    if (ref.rowEl.dataset.prodId !== prod.id) {
+      ref.rowEl.dataset.prodId = prod.id;
+    }
+    if (ref.nameEl.textContent !== prod.nama) {
+      ref.nameEl.textContent = prod.nama;
+    }
+    ref.savingEl.classList.toggle("hidden", !prod.id.startsWith("tmp_"));
+    const priceText = formatRupiah(prod.harga);
+    if (ref.priceEl.textContent !== priceText) {
+      ref.priceEl.textContent = priceText;
+    }
+    if (ref.editBtn.dataset[editProdKey] !== prod.id) {
+      ref.editBtn.dataset[editProdKey] = prod.id;
+    }
+    if (ref.delBtn.dataset[delProdKey] !== prod.id) {
+      ref.delBtn.dataset[delProdKey] = prod.id;
+    }
+  }
+
+  function sync(tenants, products) {
+    if (!container) return;
+    ensureShell();
+
+    const safeTenants = Array.isArray(tenants) ? tenants : [];
+    const safeProducts = Array.isArray(products) ? products : [];
+    const tenantIdSet = new Set(safeTenants.map((t) => t.id));
+
+    const productsByTenant = new Map();
+    const visibleProdIdSet = new Set();
+    let visibleProductCount = 0;
+
+    for (let i = 0; i < safeProducts.length; i++) {
+      const prod = safeProducts[i];
+      if (!tenantIdSet.has(prod.id_tenant)) continue;
+      visibleProdIdSet.add(prod.id);
+      visibleProductCount++;
+      let arr = productsByTenant.get(prod.id_tenant);
+      if (!arr) {
+        arr = [];
+        productsByTenant.set(prod.id_tenant, arr);
+      }
+      arr.push(prod);
+    }
+
+    const nextSubText = getSubText(safeTenants.length, visibleProductCount);
+    if (subEl && subEl.textContent !== nextSubText) {
+      subEl.textContent = nextSubText;
+    }
+
+    // Hapus baris produk & blok tenant yang sudah tidak ada sebelum menyusun posisi.
+    productRefs.forEach((pRef, pid) => {
+      if (!visibleProdIdSet.has(pid)) {
+        pRef.rowEl.remove();
+        productRefs.delete(pid);
+      }
+    });
+    tenantRefs.forEach((tRef, tid) => {
+      if (!tenantIdSet.has(tid)) {
+        tRef.blockEl.remove();
+        tenantRefs.delete(tid);
+      }
+    });
+
+    if (safeTenants.length === 0) {
+      emptyEl.classList.remove("hidden");
+      listEl.classList.add("hidden");
+      return;
+    }
+
+    emptyEl.classList.add("hidden");
+    listEl.classList.remove("hidden");
+
+    for (let i = 0; i < safeTenants.length; i++) {
+      const tenant = safeTenants[i];
+      const tProds = productsByTenant.get(tenant.id) || [];
+
+      let tRef = tenantRefs.get(tenant.id);
+      if (!tRef) {
+        tRef = createTenantBlock(tenant);
+        tenantRefs.set(tenant.id, tRef);
+      }
+      updateTenantBlock(tRef, tenant, tProds.length);
+
+      const expectedBlock = listEl.children[i] || null;
+      if (expectedBlock !== tRef.blockEl) {
+        listEl.insertBefore(tRef.blockEl, expectedBlock);
+      }
+
+      tRef.emptyEl.classList.toggle("hidden", tProds.length > 0);
+
+      for (let j = 0; j < tProds.length; j++) {
+        const prod = tProds[j];
+        let pRef = productRefs.get(prod.id);
+        if (!pRef) {
+          pRef = createProductRow(prod);
+          productRefs.set(prod.id, pRef);
+        }
+        updateProductRow(pRef, prod);
+
+        // Anak indeks 0 adalah emptyEl, anak terakhir adalah addProdRowEl.
+        const anchor = tRef.prodListEl.children[1 + j] || tRef.addProdRowEl;
+        if (anchor !== pRef.rowEl) {
+          tRef.prodListEl.insertBefore(pRef.rowEl, anchor);
+        }
+      }
+    }
+  }
+
+  function confirmTempId(kind, tmpId, realRecord) {
+    if (!shellInitialized || !tmpId || !realRecord || !realRecord.id) return false;
+
+    if (kind === "tenant") {
+      const tRef = tenantRefs.get(tmpId);
+      if (!tRef) return false;
+      tenantRefs.delete(tmpId);
+      tenantRefs.set(realRecord.id, tRef);
+
+      tRef.blockEl.dataset.tenantId = realRecord.id;
+      tRef.editBtn.dataset[editTenantKey] = realRecord.id;
+      tRef.delBtn.dataset[delTenantKey] = realRecord.id;
+      tRef.addProdBtn.dataset[addProdKey] = realRecord.id;
+      if (tRef.nameEl.textContent !== realRecord.nama) {
+        tRef.nameEl.textContent = realRecord.nama;
+      }
+      const areaClass = `manage-area-tag area-${realRecord.area}`;
+      const areaLabel = realRecord.area === "ikhwan" ? "Ikhwan" : "Akhwat";
+      if (tRef.areaEl.className !== areaClass) tRef.areaEl.className = areaClass;
+      if (tRef.areaEl.textContent !== areaLabel) tRef.areaEl.textContent = areaLabel;
+      tRef.savingEl.classList.add("hidden");
+
+      productRefs.forEach((pRef) => {
+        if (pRef.tenantId === tmpId) pRef.tenantId = realRecord.id;
+      });
+      return true;
+    }
+
+    if (kind === "product") {
+      const pRef = productRefs.get(tmpId);
+      if (!pRef) return false;
+      productRefs.delete(tmpId);
+      productRefs.set(realRecord.id, pRef);
+
+      pRef.tenantId = realRecord.id_tenant;
+      pRef.rowEl.dataset.prodId = realRecord.id;
+      pRef.editBtn.dataset[editProdKey] = realRecord.id;
+      pRef.delBtn.dataset[delProdKey] = realRecord.id;
+      if (pRef.nameEl.textContent !== realRecord.nama) {
+        pRef.nameEl.textContent = realRecord.nama;
+      }
+      const priceText = formatRupiah(realRecord.harga);
+      if (pRef.priceEl.textContent !== priceText) {
+        pRef.priceEl.textContent = priceText;
+      }
+      pRef.savingEl.classList.add("hidden");
+      return true;
+    }
+
+    return false;
+  }
+
+  function reset() {
+    tenantRefs.clear();
+    productRefs.clear();
+    shellInitialized = false;
+    subEl = null;
+    emptyEl = null;
+    listEl = null;
+    if (container) container.textContent = "";
+  }
+
+  return {
+    sync,
+    confirmTempId,
+    isInitialized: () => shellInitialized,
+    reset
+  };
+}
 
 // ============================================================================
 // KONFIRMASI HAPUS BERSAMA (KASIR & ADMIN)
